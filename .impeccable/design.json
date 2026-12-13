@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T00:00:00Z",
+  "title": "Design System: RamAltman",
+  "extensions": {
+    "platform": "Native WPF window hosted by Windows PowerShell 5.1; XAML here-string $script:Xaml in RamAltman.ps1. Pixel values are WPF device-independent pixels.",
+    "colorMeta": {
+      "ground": { "role": "neutral", "displayName": "Ground", "canonical": "#141416", "tonalRamp": ["#0D0D0F", "#141416", "#16161A", "#1C1C20", "#202026", "#2A2A30", "#383842", "#4A4A52"] },
+      "text-dim": { "role": "neutral", "displayName": "Text Dim", "canonical": "#A1A1AA", "tonalRamp": ["#26262B", "#3F3F46", "#5A5A64", "#6B6B75", "#8A8A93", "#A1A1AA", "#D4D4D8", "#EDEDED"] },
+      "violet": { "role": "primary", "displayName": "Altman Violet", "canonical": "#8B7CF6", "tonalRamp": ["#221E3D", "#2A2550", "#4536B0", "#5B4BD6", "#6D5DE8", "#8B7CF6", "#B9AEFF", "#C9C1FF"] },
+      "violet-fill": { "role": "primary", "displayName": "Violet Fill", "canonical": "#5B4BD6", "tonalRamp": ["#221E3D", "#2A2550", "#4536B0", "#5B4BD6", "#6D5DE8", "#8B7CF6", "#B9AEFF", "#C9C1FF"] },
+      "teal": { "role": "secondary", "displayName": "Healthy Teal", "canonical": "#2EC4B6", "tonalRamp": ["#0C201E", "#12302D", "#1F5F59", "#268F85", "#2EC4B6", "#5EE0D3", "#7FD8CF", "#C4F3EE"] },
+      "amber": { "role": "secondary", "displayName": "Attention Amber", "canonical": "#FFB703", "tonalRamp": ["#221E12", "#33290E", "#6B5418", "#B38102", "#FFB703", "#FFD166", "#F1E3BE", "#FFF3D6"] },
+      "red": { "role": "secondary", "displayName": "Destructive Red", "canonical": "#E63946", "tonalRamp": ["#2A0E11", "#4A0408", "#9D0208", "#C1121F", "#E63946", "#FF5C68", "#FF8A93", "#FFD4D7"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "The verdict sentence and the Review and Done titles." },
+      "headline": { "displayName": "Headline", "purpose": "The Advanced options title." },
+      "brand": { "displayName": "Brand", "purpose": "The RamAltman wordmark, in violet." },
+      "metric": { "displayName": "Metric", "purpose": "The three RAM strip values." },
+      "title": { "displayName": "Title", "purpose": "Section heads above grids and the findings card." },
+      "body": { "displayName": "Body", "purpose": "Sub-verdict lines, finding titles, tab headers, primary and link buttons." },
+      "body-sm": { "displayName": "Body Small", "purpose": "Grids, finding details, default buttons, notes, banner text." },
+      "label": { "displayName": "Label", "purpose": "Strip labels, commit caption, risk pills, status bar." },
+      "mono": { "displayName": "Mono", "purpose": "Activity log lines only." }
+    },
+    "shadows": [],
+    "focus": [{ "name": "focus-ring", "value": "2px solid #B9AEFF, offset 2px, radius 6px", "purpose": "FocusVisualStyle on every button, checkbox and tab." }],
+    "motion": [
+      { "name": "step-enter", "value": "180ms ExponentialEase EaseOut exponent 5; opacity 0 to 1 and translateX 24px to 0", "purpose": "Set-Step: the next page slides in." },
+      { "name": "result-stamp", "value": "180ms linear opacity 0 to 1, 70ms stagger per row", "purpose": "Done grid rows stamp in one at a time." },
+      { "name": "busy-bar", "value": "1100ms linear loop, 70px bar travels -70 to 240px in a 240 x 3px track", "purpose": "Indeterminate scan and apply bars." },
+      { "name": "strip-refresh", "value": "2s DispatcherTimer", "purpose": "Live RAM strip refresh (not animated)." },
+      { "name": "reduced-motion", "value": "SystemParameters.ClientAreaAnimation false", "purpose": "Step and result animations are skipped when Windows animations are off." }
+    ],
+    "breakpoints": [
+      { "name": "window-default", "value": "1100 x 760" },
+      { "name": "window-min", "value": "920 x 640, lowered to fit the work area (floor 760 x 480)" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one forward action per page, bottom right, with a count in its label.",
+      "html": "<button class=\"ds-btn-primary\">Review 5 changes</button>",
+      "css": ".ds-btn-primary { background: #5B4BD6; color: #FFFFFF; border: 1px solid #8B7CF6; border-radius: 5px; padding: 9px 18px; font: 700 13px 'Segoe UI', sans-serif; cursor: pointer; } .ds-btn-primary:hover { background: #6D5DE8; border-color: #B9AEFF; } .ds-btn-primary:active { background: #4536B0; } .ds-btn-primary:focus-visible { outline: 2px solid #B9AEFF; outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.4; }"
+    },
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Back, Undo, Save report, Restart as administrator.",
+      "html": "<button class=\"ds-btn\">Undo all changes</button>",
+      "css": ".ds-btn { background: #2A2A30; color: #EDEDED; border: 1px solid #3F3F46; border-radius: 5px; padding: 7px 14px; font: 600 12px 'Segoe UI', sans-serif; cursor: pointer; } .ds-btn:hover { background: #383842; border-color: #8B7CF6; } .ds-btn:active { background: #1C1C20; } .ds-btn:focus-visible { outline: 2px solid #B9AEFF; outline-offset: 2px; } .ds-btn:disabled { opacity: 0.4; }"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Only for removing preinstalled apps, which Undo cannot reverse.",
+      "html": "<button class=\"ds-btn-danger\">Remove 2 apps</button>",
+      "css": ".ds-btn-danger { background: #9D0208; color: #FFFFFF; border: 1px solid #E63946; border-radius: 5px; padding: 7px 14px; font: 600 12px 'Segoe UI', sans-serif; cursor: pointer; } .ds-btn-danger:hover { background: #C1121F; } .ds-btn-danger:active { background: #9D0208; } .ds-btn-danger:focus-visible { outline: 2px solid #B9AEFF; outline-offset: 2px; } .ds-btn-danger:disabled { opacity: 0.4; }"
+    },
+    {
+      "name": "Link Button",
+      "kind": "button",
+      "refersTo": "button-link",
+      "description": "Advanced options and Back to check-up.",
+      "html": "<button class=\"ds-link\">Advanced options</button>",
+      "css": ".ds-link { background: transparent; color: #8B7CF6; border: none; border-radius: 4px; padding: 6px 8px; font: 600 13px 'Segoe UI', sans-serif; cursor: pointer; } .ds-link:hover { background: #25252C; } .ds-link:active { background: #25252C; } .ds-link:focus-visible { outline: 2px solid #B9AEFF; outline-offset: 2px; }"
+    },
+    {
+      "name": "Stepper",
+      "kind": "nav",
+      "refersTo": "step-chip-current",
+      "description": "Check, Review, Done: finished teal, current violet, ahead dim.",
+      "html": "<div class=\"ds-steps\"><span class=\"ds-step ds-step-done\">1&nbsp;&nbsp;Check</span><svg class=\"ds-chev\" viewBox=\"0 0 10 10\"><path d=\"M3 1 L7 5 L3 9\" fill=\"none\" stroke=\"#5A5A64\" stroke-width=\"1.2\"/></svg><span class=\"ds-step ds-step-current\">2&nbsp;&nbsp;Review</span><svg class=\"ds-chev\" viewBox=\"0 0 10 10\"><path d=\"M3 1 L7 5 L3 9\" fill=\"none\" stroke=\"#5A5A64\" stroke-width=\"1.2\"/></svg><span class=\"ds-step\">3&nbsp;&nbsp;Done</span></div>",
+      "css": ".ds-steps { display: flex; align-items: center; gap: 6px; background: #141416; padding: 8px; font-family: 'Segoe UI', sans-serif; } .ds-chev { width: 10px; height: 10px; } .ds-step { border: 1px solid #333338; background: #1C1C20; color: #8A8A93; border-radius: 14px; padding: 4px 12px; font-size: 12px; font-weight: 600; } .ds-step-current { border-color: #8B7CF6; background: #221E3D; color: #C9C1FF; } .ds-step-done { border-color: #1F5F59; background: #12302D; color: #5EE0D3; } .ds-step:hover { filter: none; } .ds-step:focus-visible { outline: 2px solid #B9AEFF; outline-offset: 2px; } .ds-step:active { filter: none; }"
+    },
+    {
+      "name": "RAM Strip",
+      "kind": "custom",
+      "refersTo": "ram-strip",
+      "description": "Live usable, in use, available, commit bar and health word; refreshes every 2 s.",
+      "html": "<div class=\"ds-strip\"><div><div class=\"ds-lbl\">Usable RAM</div><div class=\"ds-val\">23.6 GB</div></div><div><div class=\"ds-lbl\">In use</div><div class=\"ds-val\">14.6 GB</div></div><div><div class=\"ds-lbl\">Available</div><div class=\"ds-val\">9.1 GB</div></div><div class=\"ds-commit\"><div class=\"ds-cap\"><span>Committed memory  20.5 of 27.6 GB</span><b>74%</b></div><div class=\"ds-track\"><div class=\"ds-fill\" style=\"width:74%\"></div></div></div><div class=\"ds-health\"><div class=\"ds-lbl\">RAM health</div><div class=\"ds-ok\">Healthy</div></div></div>",
+      "css": ".ds-strip { display: grid; grid-template-columns: 130px 130px 130px 1fr 170px; align-items: center; background: #1C1C20; border: 1px solid #333338; border-radius: 6px; padding: 11px 16px; color: #EDEDED; font-family: 'Segoe UI', sans-serif; } .ds-lbl { font-size: 11px; color: #A1A1AA; } .ds-val { font-size: 16px; font-weight: 700; margin-top: 2px; } .ds-commit { margin: 0 24px 0 8px; } .ds-cap { display: flex; justify-content: space-between; font-size: 11px; color: #A1A1AA; margin-bottom: 5px; } .ds-cap b { color: #8B7CF6; } .ds-track { height: 8px; background: #26262C; border-radius: 4px; } .ds-fill { height: 8px; background: #8B7CF6; border-radius: 4px; } .ds-health { text-align: right; } .ds-ok { font-size: 17px; font-weight: 700; color: #2EC4B6; margin-top: 2px; }"
+    },
+    {
+      "name": "Risk Pill",
+      "kind": "chip",
+      "refersTo": "risk-pill-low",
+      "description": "Low (teal) or Medium (amber) risk in the Review grid.",
+      "html": "<span class=\"ds-pill\">Low</span> <span class=\"ds-pill ds-pill-med\">Medium</span>",
+      "css": ".ds-pill { display: inline-block; border: 1px solid #2EC4B6; background: #12302D; color: #5EE0D3; border-radius: 9px; padding: 2px 8px; font: 600 11px 'Segoe UI', sans-serif; } .ds-pill-med { border-color: #FFB703; background: #33290E; color: #FFD166; }"
+    },
+    {
+      "name": "Data Grid",
+      "kind": "card",
+      "refersTo": "data-grid",
+      "description": "Styled grid for apps, changes, results and Advanced tabs; blocked rows dim to 0.55.",
+      "html": "<table class=\"ds-grid\"><thead><tr><th>App</th><th class=\"ds-num\">Memory</th></tr></thead><tbody><tr><td><b>brave</b></td><td class=\"ds-num\">2.6 GB</td></tr><tr><td><b>Discord</b></td><td class=\"ds-num\">905 MB</td></tr><tr class=\"ds-blocked\"><td>Feedback client task</td><td class=\"ds-num\">Needs admin</td></tr></tbody></table>",
+      "css": ".ds-grid { border-collapse: collapse; width: 100%; background: #16161A; border: 1px solid #333338; color: #EDEDED; font: 12px 'Segoe UI', sans-serif; } .ds-grid th { background: #202026; color: #A1A1AA; font-weight: 600; text-align: left; padding: 7px 10px; border-right: 1px solid #333338; border-bottom: 1px solid #333338; } .ds-grid td { padding: 7px 10px; height: 20px; border-bottom: 1px solid #26262B; } .ds-grid tbody tr:nth-child(even) { background: #1A1A1E; } .ds-grid tbody tr:hover { background: #24242B; } .ds-num { text-align: right; font-variant-numeric: tabular-nums; } .ds-blocked { opacity: 0.55; }"
+    },
+    {
+      "name": "Finding Row",
+      "kind": "card",
+      "refersTo": "findings-card",
+      "description": "A status mark, a SemiBold title and a dim detail in the What we found card.",
+      "html": "<div class=\"ds-findings\"><div class=\"ds-find\"><svg class=\"ds-mark\" viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"6.5\" fill=\"none\" stroke=\"#8B7CF6\" stroke-width=\"1.2\"/><path d=\"M8 7 V11.5 M8 4.5 V5.5\" stroke=\"#8B7CF6\" stroke-width=\"1.4\"/></svg><div><div class=\"ds-ft\">3 startup apps can wait</div><div class=\"ds-fd\">They hold about 10 MB right now and slow down sign-in.</div></div></div><div class=\"ds-find\"><svg class=\"ds-mark\" viewBox=\"0 0 16 16\"><path d=\"M3 8.5 L6.5 12 L13 4.5\" fill=\"none\" stroke=\"#2EC4B6\" stroke-width=\"1.6\"/></svg><div><div class=\"ds-ft\">Nothing needs doing</div><div class=\"ds-fd\">This PC is already lean. Come back when it feels slow.</div></div></div></div>",
+      "css": ".ds-findings { background: #1E1E22; border: 1px solid #333338; border-radius: 6px; padding: 8px 14px; color: #EDEDED; font-family: 'Segoe UI', sans-serif; } .ds-find { display: flex; gap: 12px; margin: 8px 0; } .ds-mark { width: 16px; height: 16px; flex: none; margin-top: 1px; } .ds-ft { font-size: 13px; font-weight: 600; } .ds-fd { font-size: 12px; color: #A1A1AA; margin-top: 3px; }"
+    },
+    {
+      "name": "Checkbox",
+      "kind": "input",
+      "refersTo": "checkbox",
+      "description": "18px violet-checked box in the Review and Preinstalled apps grids.",
+      "html": "<label class=\"ds-check\"><input type=\"checkbox\" checked><span></span></label>",
+      "css": ".ds-check input { position: absolute; opacity: 0; } .ds-check span { display: inline-block; width: 18px; height: 18px; box-sizing: border-box; border-radius: 4px; background: #202026; border: 1.5px solid #5A5A64; cursor: pointer; } .ds-check:hover span { border-color: #B9AEFF; } .ds-check input:checked + span { background: #5B4BD6 url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M3.5 9 L7.5 13 L14.5 5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E\") center/16px no-repeat; border-color: #8B7CF6; } .ds-check input:focus-visible + span { outline: 2px solid #B9AEFF; outline-offset: 2px; } .ds-check input:disabled + span { opacity: 0.3; } .ds-check:active span { background-color: #4536B0; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Guided Check-up",
+    "overview": "RamAltman is a calm examination, not a control panel. The window walks one person through Check, Review and Done, and every screen leads with a plain sentence about their PC before any control appears. It is a native WPF window in Windows PowerShell 5.1: dark, dense, quiet, and a visible sibling of Diskman, sharing its ground, cards, borders, Segoe UI type, styled grids, log console and status bar, and set apart by its own violet.\n\nThe system is built on restraint. Violet carries the identity and every forward action; teal, amber and red appear only when they mean healthy, attention or destructive. Depth comes from near-black tonal steps, never shadows. Motion is short and functional: a step slides in, results stamp in one by one, and the RAM strip updates every two seconds.\n\nConfirmed rejections: the optimizer default of a giant \"Boost\" button, a wall of toggles as the first screen, health scores in place of a sentence, and anything that looks like a \"RAM cleaner\".",
+    "keyCharacteristics": [
+      "One verdict sentence (24px) with a one-line reason, above everything else on Check.",
+      "Three-step stepper chips; Advanced is a drawer of tabs one link away, never the first screen.",
+      "A live RAM strip that is the only always-visible numeric surface.",
+      "Tonal layering on a #141416 ground; flat, borders 1px, no shadows.",
+      "Every step page (Check, Review, Done) ends with a single bottom-right primary button."
+    ],
+    "rules": [
+      { "name": "The Meaning-Only Color Rule", "body": "Teal means healthy or done, amber means attention or opt-in risk, red means destructive or failed. None of them is ever used for decoration, and violet is never used to signal health.", "section": "colors" },
+      { "name": "The Sibling Accent Rule", "body": "Everything Diskman shares stays Diskman's value; only the accent changes, to violet (#8B7CF6 marks, #5B4BD6 fills), so the two tools are told apart at a glance.", "section": "colors" },
+      { "name": "The One Primary Rule", "body": "Each step page (Check, Review, Done) has exactly one primary (violet-fill) button, bottom right, and its label states the count it will act on (\"Review 5 changes\", \"Apply 4 changes\").", "section": "layout" },
+      { "name": "The Flat Ladder Rule", "body": "A new surface takes the next tonal step and a 1px border; it never gets a drop shadow.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do lead every step page with one sentence (24px SemiBold) and one dim reason line before any grid or control.",
+      "Do keep teal (#2EC4B6), amber (#FFB703) and red (#E63946) for healthy, attention and destructive meanings only.",
+      "Do give each step page exactly one violet-fill (#5B4BD6) primary button, bottom right, with the count in its label.",
+      "Do show what each change costs in a dim \"What you lose\" column, and keep blocked rows visible at 0.55 opacity with their reason.",
+      "Do keep step motion to 180 ms ease-out, and skip all motion when Windows animations are off.",
+      "Do separate surfaces with tonal steps and a 1px #333338 border."
+    ],
+    "donts": [
+      "Don't add a \"Boost\" button, a score, or a first screen of toggles; per-tweak control lives in Advanced.",
+      "Don't use drop shadows or glows; this world is flat.",
+      "Don't use violet for health states or amber, teal or red as decoration.",
+      "Don't introduce a second typeface beyond Segoe UI and the Consolas log.",
+      "Don't change Diskman's shared neutrals; only the accent is RamAltman's own."
+    ]
+  }
+}

@@ -94,6 +94,20 @@ function Get-Loses($t) {
     $base
 }
 
+# Read-only task state through the Task Scheduler COM API: ~8 ms a task instead of ~1 s for Get-ScheduledTask (8 tasks = 8 s of every scan).
+# A missing task counts as nothing to do; any other COM error falls back to the cmdlet so the answer never changes.
+function Test-TaskEnabled($path, $name) {
+    try {
+        if (-not $script:TaskSvc) { $script:TaskSvc = New-Object -ComObject Schedule.Service; $script:TaskSvc.Connect() }
+        $folder = $path.TrimEnd('\'); if (-not $folder) { $folder = '\' }
+        return [bool]$script:TaskSvc.GetFolder($folder).GetTask($name).Enabled
+    } catch [System.IO.FileNotFoundException] { return $false }
+    catch {
+        $k = Get-ScheduledTask -TaskPath $path -TaskName $name -ErrorAction SilentlyContinue
+        return [bool]($k -and "$($k.State)" -ne 'Disabled')
+    }
+}
+
 function Test-Pending($t) {
     switch ($t.Kind) {
         'Reg' {
@@ -102,7 +116,7 @@ function Test-Pending($t) {
             return -not (Test-Same $v $t.Value)
         }
         'Svc' { $s = Get-Service -Name $t.Name -ErrorAction SilentlyContinue; return [bool]($s -and "$($s.StartType)" -eq 'Automatic') }
-        'Task' { $k = Get-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.Name -ErrorAction SilentlyContinue; return [bool]($k -and "$($k.State)" -ne 'Disabled') }
+        'Task' { return Test-TaskEnabled $t.TaskPath $t.Name }
     }
 }
 
@@ -345,7 +359,7 @@ function Get-HardenChecks {
     Chk 'SMB1 disabled' { $v = (Get-SmbServerConfiguration).EnableSMB1Protocol; @((-not $v), $(if ($v) { 'ENABLED (legacy, insecure)' } else { 'off' })) }
     Chk 'UAC enabled' { $v = Get-RegVal 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'EnableLUA'; @(($v -eq 1), $(if ($v -eq 1) { 'on' } else { 'OFF' })) }
     Chk 'Remote Desktop closed' { $v = Get-RegVal 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections'; @(($v -eq 1), $(if ($v -eq 1) { 'off (good unless you use it)' } else { 'ENABLED: only keep if you need it' })) }
-    Chk 'BitLocker/device encryption on C:' { $v = (Get-BitLockerVolume -MountPoint $env:SystemDrive).ProtectionStatus; @(("$v" -eq 'On'), "$v") }
+    Chk 'BitLocker/device encryption on C:' { if (-not $script:IsAdmin) { throw 'needs admin' }; $v = (Get-BitLockerVolume -MountPoint $env:SystemDrive).ProtectionStatus; @(("$v" -eq 'On'), "$v") }
     Chk 'Secure Boot' { $v = Confirm-SecureBootUEFI; @($v, $(if ($v) { 'on' } else { 'OFF' })) }
     $script:r
 }
