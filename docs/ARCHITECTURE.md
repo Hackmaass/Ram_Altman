@@ -17,7 +17,7 @@ Ordinary Windows users with "high RAM" complaints are poorly served by the usual
 - Maximum performance at any cost.
 - Covering every possible tweak. A short vetted list beats a long risky one.
 - Managing third-party software, drivers or hardware settings.
-- A GUI.
+- A heavyweight GUI framework. The window is plain WPF hosted by the same script, so the code stays readable.
 
 ## Anti-goals (things we actively refuse)
 
@@ -31,9 +31,12 @@ Ordinary Windows users with "high RAM" complaints are poorly served by the usual
 
 ## Architecture
 
-- `RamAltman.cmd`: launcher. Self-elevates via UAC and starts `powershell.exe -ExecutionPolicy Bypass -File RamAltman.ps1` with the user's arguments. Execution policy is bypassed for that process only.
+- `RamAltman.cmd`: launcher. Self-elevates via UAC (falls back to standard user if declined) and starts `powershell.exe -STA -ExecutionPolicy Bypass -File RamAltman.ps1` with the user's arguments. Execution policy is bypassed for that process only. It sets `RAMALTMAN_LAUNCHER=1` so the window may hide this console while it is open.
 - `RamAltman.ps1`: everything else, in one file, Windows PowerShell 5.1, no modules.
-  - Mode dispatch: `-Scan` (default), `-Apply [-Yes] [-Only ids]`, `-Undo`, `-Selftest`.
+  - Mode dispatch: no switch or `-Gui` opens the window; `-Menu` (text menu), `-Scan`, `-Apply [-Yes] [-Only ids]`, `-Undo`, `-Report`, `-Support`, `-Selftest`. `-Lib` defines every function and runs nothing (used by the window's worker and the smoke test).
+  - One engine, two front ends: `Get-ScanData` returns one object that the console (`Invoke-Scan`) and the window (`Show-ScanData`) both render, so they cannot disagree. `Invoke-ApplySet` is the prompt-free apply core both use; it re-checks every gate (`Get-Block`) itself. `Say` writes to the console or, when `$script:LogSink` is set, to the window's activity log.
+  - Window threading: the UI thread only renders. Scan, Apply, Undo and app removal run through `Start-GuiJob` on a worker runspace that dot-sources this same file with `-Lib`, re-applies the environment gates (`Set-EngineState`) and loads the undo log from disk. Only tweak ids cross the boundary; the worker rebuilds each tweak from its own catalog. Worker output streams live into the activity log. The window refuses to close while a write job runs. `$script:WorkerPrelude` is always empty in the product; only `tools\Invoke-GuiSmoke.ps1` sets it, to stub writes or redirect to scratch state.
+  - Single instance: a `Local\RamAltmanLock` mutex for any mode that can change things; a second window launch focuses the open one.
   - Measurement: reads performance counters and CIM data; groups processes by app.
   - Tweak catalog: a data table (below); the engine iterates it rather than having per-tweak code paths.
   - Undo log: `%LOCALAPPDATA%\RamAltman\undo-log.json`.
@@ -84,12 +87,14 @@ Reference baseline (author's PC): 24 GB installed, 59% used, about 9.5 GB of tha
 - Run a full Scan and assert it performed zero writes.
 - Remove the scratch key and report pass/fail per tweak.
 
-Services, scheduled tasks and restore points are not exercised by Selftest, since they cannot be safely sandboxed; their `Get`/`Revert` paths are kept small and reviewed by hand.
+Selftest 4 (admin only) exercises the service, scheduled-task and HKLM paths on scratch objects it creates and removes. Restore points are not exercised.
+
+`tools\Invoke-GuiSmoke.ps1` opens the real window, screenshots every step at the default and minimum size with all writes stubbed, then runs one real apply and undo through the window's worker path on a scratch HKCU value and a temporary undo log, asserting the exact restore.
 
 ## Approaches considered
 
 - **Single PowerShell script (chosen).** Built into every Windows 10/11 machine, no install, and the user can read the exact code that will run. Auditability is the main trust feature.
-- **GUI application.** Friendlier, but larger, harder to review, and needs a framework or runtime. Not worth the loss of transparency.
+- **GUI application in a separate framework.** Friendlier, but larger, harder to review, and needs a runtime. Rejected; instead the WPF window lives in the same script, built in to Windows, so the trust argument holds.
 - **Compiled executable.** Easiest to distribute, but opaque: users must trust a binary, and unsigned executables trigger SmartScreen warnings, which is the wrong first impression for a trust-first tool.
 
 ## Future work

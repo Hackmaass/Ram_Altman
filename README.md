@@ -4,10 +4,10 @@ A small, readable Windows tool that makes a PC leaner, quieter in the background
 
 ## What it is
 
-- One PowerShell script (`RamAltman.ps1`) plus a launcher (`RamAltman.cmd`).
+- One PowerShell script (`RamAltman.ps1`) plus a launcher (`RamAltman.cmd`). Double-click the launcher for a simple window; every feature also works from the command line.
 - No installer, no dependencies, no network access, no telemetry.
-- Read-only by default. It only changes something when you run `-Apply` and say yes.
-- Every change is recorded first, so `-Undo` can put things back exactly as they were.
+- Read-only by default. It only changes something after you review the list and say yes.
+- Every change is recorded first, so Undo can put things back exactly as they were.
 
 ## What it is not
 
@@ -19,10 +19,10 @@ A small, readable Windows tool that makes a PC leaner, quieter in the background
 
 1. Download `RamAltman.ps1` and `RamAltman.cmd` into the same folder.
 2. Optional but encouraged: open `RamAltman.ps1` in Notepad and read it. It is meant to be read.
-3. Double-click `RamAltman.cmd` (or right-click it and choose "Run as administrator").
-   It asks for administrator rights and runs a read-only scan.
-4. Read the report. If it says your RAM is fine, it probably is.
-5. If you want to apply the suggested changes, run `RamAltman.cmd -Apply`.
+3. Double-click `RamAltman.cmd`. It asks for administrator rights (say No and it still works, with fewer changes available) and opens the RamAltman window, which runs a read-only check.
+4. Read the verdict at the top. If it says your RAM is fine, it probably is.
+5. To make the suggested changes, click **Review changes**, untick anything you want to keep, and click **Apply**. Only Low-risk changes are ticked for you.
+6. Changed your mind? **Undo all changes** is on the Done screen and under **Advanced options > Change history**.
 
 The launcher runs the script with `-ExecutionPolicy Bypass` for that one process only. It does not change your system's execution policy.
 
@@ -61,7 +61,7 @@ Example from the author's own PC: 24 GB installed, 59% "used", but about 9.5 GB 
 
 ## What it changes
 
-Changes are grouped into categories. You confirm each category separately.
+Changes are grouped into categories. In the window you tick them one by one; on the command line (`-Apply`) you confirm each category separately.
 
 1. **Startup** - turns off auto-start for non-essential apps, showing how much memory each one uses. It uses the same switch as Task Manager's Startup tab. Nothing is deleted.
 2. **Services** - sets a short, vetted list of services (for example `DiagTrack`, `dmwappushservice`) to Manual. Never Disabled. Manual means Windows can still start them if something needs them.
@@ -77,7 +77,7 @@ Before every change, RamAltman writes the old value (or the fact that it did not
 %LOCALAPPDATA%\RamAltman\undo-log.json
 ```
 
-Run `RamAltman.cmd -Undo` to restore all of it. Run logs are kept in the same folder.
+Click **Undo all changes** in the window, or run `RamAltman.cmd -Undo`, to restore all of it. After a complete undo the log is kept in the same folder, renamed with the date, for your records.
 
 As a second safety net, RamAltman tries to create a System Restore point before applying. This needs administrator rights and System Restore turned on, and Windows allows only one per 24 hours. RamAltman checks whether a restore point was actually created and tells you plainly if it was not. The undo log is the main safety net either way.
 
@@ -113,3 +113,8 @@ Because it does not help. Free RAM that Windows is not using for cache is wasted
 
 **Something broke after applying. What now?**
 Run `RamAltman.cmd -Undo`, then reboot. If you still have a problem, use the System Restore point if one was created, and please report what happened along with the output of `-Scan`.
+
+## For developers
+
+- `RamAltman.ps1 -Selftest` (and, elevated, `RamAltman.cmd -Selftest`) checks apply and undo on scratch registry keys, services and tasks, and that a scan writes nothing.
+- `powershell -STA -File tools\Invoke-GuiSmoke.ps1` opens the real window, screenshots every step (with all writes stubbed), then applies and undoes one scratch registry value through the window to prove the round trip. See `docs/ARCHITECTURE.md` for how the window and the engine fit together, and `DESIGN.md` for the visual system.
