@@ -1391,8 +1391,8 @@ function Invoke-Gui {
     # The indeterminate scan bar: one looping slide, shown only while scanning.
     $anim = New-Object System.Windows.Media.Animation.DoubleAnimation(-70, 240, [TimeSpan]::FromMilliseconds(1100))
     $anim.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
-    $u.ScanBar.RenderTransform.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $anim)
-    $u.ApplyBar.RenderTransform.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $anim)
+    # Started and stopped by Set-Busy: a looping animation keeps WPF drawing frames even when it is hidden.
+    $script:BarAnim = $anim
     # Done stamps results in one at a time (fade 180 ms); skipped when Windows animations are off.
     $u.GridResults.add_LoadingRow({ param($s, $e)
         if (-not [System.Windows.SystemParameters]::ClientAreaAnimation) { return }
@@ -1407,7 +1407,7 @@ function Invoke-Gui {
     $w.add_ContentRendered({ Set-OwnConsole $false; Start-GuiScan })
     # Never let the window close in the middle of a change: the worker would be torn down between record and write.
     $w.add_Closing({ param($s, $e) $j = $script:App.Job; if ($j -and $j.Writes) { $e.Cancel = $true; Write-GuiLog "Please wait: $($j.Name) is still running. Closing now could leave a change half-made." } })
-    $w.add_Closed({ $script:LiveTimer.Stop(); $j = $script:App.Job; if ($j) { try { $j.Ps.Stop(); $j.Ps.Dispose() } catch { } } })
+    $w.add_Closed({ $script:LiveTimer.Stop(); $j = $script:App.Job; if ($j) { try { if (-not $j.Proc.HasExited) { $j.Proc.Kill() }; Remove-JobDir $j.Dir } catch { } } })
     if ($script:GuiHook) { & $script:GuiHook $w }
     [void]$w.ShowDialog()
 }
@@ -1455,7 +1455,8 @@ function Move-Bar($bar, $to) {
 function Set-Step($name, [switch]$NoAnim) {
     $u = $script:Ui; $script:App.Step = $name
     $pages = @{ Check = $u.PageCheck; Review = $u.PageReview; Done = $u.PageDone; Advanced = $u.PageAdvanced }
-    foreach ($k in $pages.Keys) { $pages[$k].Visibility = if ($k -eq $name) { 'Visible' } else { 'Collapsed' } }
+    # Hidden, not Collapsed: pages stay laid out, so a step change costs no layout and the slide is seen in full.
+    foreach ($k in $pages.Keys) { $pages[$k].Visibility = if ($k -eq $name) { 'Visible' } else { 'Hidden' } }
     # Stepper: current = accent outline, finished = teal, ahead = dim. Advanced belongs to the Check step.
     $order = @{ Check = 0; Advanced = 0; Review = 1; Done = 2 }; $cur = $order[$name]; $i = 0
     foreach ($s in @(@($u.StepCheck, $u.StepCheckText), @($u.StepReview, $u.StepReviewText), @($u.StepDone, $u.StepDoneText))) {
@@ -1522,16 +1523,47 @@ function Update-Strip {
     } catch { }
 }
 
-# Every scan and every change runs on a worker runspace so the window never freezes (a restore point alone can take 20 s+).
-# The worker loads this same file with -Lib and re-checks every gate itself: nothing is trusted from the window.
-# $script:WorkerPrelude is empty in the product; the smoke test uses it to stub out every write.
+# Every check and every change runs in a short-lived child powershell.exe (same user, same rights) so the window never
+# freezes (a restore point alone can take 20 s+) and stays small: the Windows modules a check loads (Appx, Defender,
+# firewall, CIM) cost ~150 MB that a RAM tool should not keep. When the job ends the child exits and Windows gets that
+# memory back. The child loads this same file with -Lib and re-checks every gate itself: nothing is trusted from the window.
+# Everything it runs travels on its command line (-EncodedCommand), never through a file another program could swap.
+# Progress lines come back through a log file the window tails; the result comes back as CLIXML.
+# $script:WorkerPrelude is empty in the product; the smoke test uses it to stub out writes or redirect them to scratch state.
 $script:WorkerPrelude = ''
+$script:WorkerScript = @'
+$ErrorActionPreference = 'Stop'
+$a = [Management.Automation.PSSerializer]::Deserialize([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__ARGS__')))
+$global:JobLog = $a.Log
+$res = @{ Ok = $false; Error = 'the worker stopped before it finished' }
+try {
+    . $a.Engine -Lib
+    $script:LogSink = { param($m, $c) [IO.File]::AppendAllText($global:JobLog, "$m".Trim() + "`n") }
+    Set-EngineState $a.Managed $a.Mismatch $a.Build $a.OsName
+    $Payload = $a.Payload
+    . ([scriptblock]::Create($a.Prelude))
+    Load-Log
+    $r = @(. ([scriptblock]::Create($a.Work)))
+    $res = @{ Ok = $true; Result = $r }
+} catch { $res = @{ Ok = $false; Error = $_.Exception.Message } }
+[IO.File]::WriteAllText($a.Out, [Management.Automation.PSSerializer]::Serialize($res, 8))
+'@
+
 function Start-GuiJob($Name, [string]$Work, $Payload, [scriptblock]$OnDone, [switch]$Writes) {
     if ($script:App.Job) { Write-GuiLog 'Please wait: RamAltman is still busy.'; return $false }
-    $ps = [PowerShell]::Create()
-    $script = "param(`$Engine, `$Managed, `$Mismatch, `$Build, `$OsName, `$Payload)`n. `$Engine -Lib`nSet-EngineState `$Managed `$Mismatch `$Build `$OsName`n$script:WorkerPrelude`nLoad-Log`n$Work"
-    [void]$ps.AddScript($script).AddArgument($script:EnginePath).AddArgument($script:Managed).AddArgument($script:UserMismatch).AddArgument($script:Build).AddArgument($script:OsName).AddArgument($Payload)
-    $script:App.Job = @{ Name = $Name; Ps = $ps; Async = $ps.BeginInvoke(); Started = Get-Date; OnDone = $OnDone; Writes = [bool]$Writes; Seen = 0 }
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ('RamAltman-' + [guid]::NewGuid().ToString('N'))
+    [void](New-Item -ItemType Directory -Path $dir -Force)
+    $jobArgs = @{ Engine = $script:EnginePath; Managed = [bool]$script:Managed; Mismatch = [bool]$script:UserMismatch; Build = $script:Build; OsName = $script:OsName
+        Payload = $Payload; Prelude = $script:WorkerPrelude; Work = $Work; Log = (Join-Path $dir 'progress.log'); Out = (Join-Path $dir 'result.xml') }
+    $blob = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Management.Automation.PSSerializer]::Serialize($jobArgs, 4)))
+    $code = $script:WorkerScript.Replace('__ARGS__', $blob)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $PSHOME 'powershell.exe'
+    $psi.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    try { $proc = [System.Diagnostics.Process]::Start($psi) }
+    catch { Write-GuiLog "$Name could not start: $($_.Exception.Message)"; Remove-JobDir $dir; return $false }
+    $script:App.Job = @{ Name = $Name; Proc = $proc; Dir = $dir; Log = $jobArgs.Log; Out = $jobArgs.Out; Pos = 0; Started = Get-Date; OnDone = $OnDone; Writes = [bool]$Writes }
     Set-Busy $true
     if (-not $script:JobTimer) {
         $script:JobTimer = New-Object System.Windows.Threading.DispatcherTimer
@@ -1539,22 +1571,50 @@ function Start-GuiJob($Name, [string]$Work, $Payload, [scriptblock]$OnDone, [swi
         $script:JobTimer.add_Tick({
             $j = $script:App.Job
             if (-not $j) { $script:JobTimer.Stop(); return }
-            # Stream the worker's progress lines (Say -> Write-Host -> Information stream) into the activity log as they happen.
-            $info = $j.Ps.Streams.Information
-            while ($j.Seen -lt $info.Count) { $line = "$($info[$j.Seen].MessageData)".Trim(); $j.Seen++; if ($line) { Write-GuiLog $line } }
-            if (-not $j.Async.IsCompleted) { return }
+            Read-JobProgress $j
+            if (-not $j.Proc.HasExited) { return }
             $script:JobTimer.Stop(); $script:App.Job = $null
+            Read-JobProgress $j
             $out = $null; $err = $null
-            try { $all = @($j.Ps.EndInvoke($j.Async)); $out = if ($all.Count -eq 1) { $all[0] } elseif ($all.Count) { $all } else { $null } } catch { $err = $_.Exception.InnerException; if (-not $err) { $err = $_.Exception }; $err = $err.Message }
-            if (-not $err -and $j.Ps.Streams.Error.Count) { $err = "$($j.Ps.Streams.Error[0])" }
-            $j.Ps.Dispose()
-            Set-Busy $false
-            if ($err) { Write-GuiLog "$($j.Name) stopped: $err" }
-            & $j.OnDone $out $err ((Get-Date) - $j.Started).TotalSeconds
+            try {
+                if (-not (Test-Path -LiteralPath $j.Out)) { throw "the worker ended without a result (exit code $($j.Proc.ExitCode))" }
+                $res = [Management.Automation.PSSerializer]::Deserialize([IO.File]::ReadAllText($j.Out))
+                if (-not $res.Ok) { throw $res.Error }
+                $all = @($res.Result)
+                $out = if ($all.Count -eq 1) { $all[0] } elseif ($all.Count) { $all } else { $null }
+            } catch { $err = $_.Exception.Message }
+            $j.Proc.Dispose(); Remove-JobDir $j.Dir
+            # An exception in a timer handler is swallowed silently by PowerShell: log it and always give the UI back.
+            try {
+                Set-Busy $false
+                if ($err) { Write-GuiLog "$($j.Name) stopped: $err" }
+                & $j.OnDone $out $err ((Get-Date) - $j.Started).TotalSeconds
+            } catch {
+                Write-GuiLog "$($j.Name) could not finish showing its result: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+                $script:Ui.Scanning.Visibility = 'Collapsed'
+            }
         })
     }
     $script:JobTimer.Start()
     $true
+}
+
+# Tail the worker's progress file into the activity log; only whole lines, the rest waits for the next tick.
+function Read-JobProgress($j) {
+    if (-not (Test-Path -LiteralPath $j.Log)) { return }
+    try {
+        $fs = [IO.File]::Open($j.Log, 'Open', 'Read', 'ReadWrite')
+        try { [void]$fs.Seek($j.Pos, 'Begin'); $buf = New-Object byte[] ($fs.Length - $j.Pos); $n = $fs.Read($buf, 0, $buf.Length) } finally { $fs.Dispose() }
+        $last = [Array]::LastIndexOf($buf, [byte]10, [Math]::Max(0, $n - 1))
+        if ($n -le 0 -or $last -lt 0) { return }
+        $j.Pos += $last + 1
+        foreach ($line in ([Text.Encoding]::UTF8.GetString($buf, 0, $last).Split("`n"))) { if ($line.Trim()) { Write-GuiLog $line.Trim() } }
+    } catch { }
+}
+
+function Remove-JobDir($dir) {
+    # Only ever our own RamAltman-<guid> folder under the temp path.
+    if ($dir -and (Split-Path $dir -Leaf) -match '^RamAltman-[0-9a-f]{32}$') { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 function Set-Busy($busy) {
@@ -1564,6 +1624,7 @@ function Set-Busy($busy) {
     }
     $u.GridChanges.IsEnabled = -not $busy
     $u.Taskbar.ProgressState = if ($busy) { 'Indeterminate' } else { 'None' }
+    foreach ($bar in @($u.ScanBar, $u.ApplyBar)) { $bar.RenderTransform.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $(if ($busy) { $script:BarAnim } else { $null })) }
     $u.ApplyBusy.Visibility = if ($busy -and $script:App.Step -eq 'Review') { 'Visible' } else { 'Collapsed' }
     $u.Window.Cursor = if ($busy) { [System.Windows.Input.Cursors]::AppStarting } else { $null }
     if (-not $busy) { Update-BloatButton }
