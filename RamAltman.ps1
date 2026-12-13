@@ -436,7 +436,7 @@ function Get-ScanData {
 
     $notes = @()
     if ($m -and $m.InstalledGB) {
-        $notes += [pscustomobject]@{ Tone = 'ok'; Text = ("{0:N1} GB installed in {1} of {2} slot(s)." -f $m.InstalledGB, $m.SlotsUsed, $m.Slots) }
+        $notes += [pscustomobject]@{ Tone = 'ok'; Text = ("{0:N1} GB installed, using {1} of {2}." -f $m.InstalledGB, $m.SlotsUsed, (Format-Count $m.Slots 'memory slot')) }
         if ($m.TotalGB -lt 0.9 * $m.InstalledGB) { $notes += [pscustomobject]@{ Tone = 'warn'; Text = ("Only {0:N1} of {1:N1} GB is usable. Usual causes: integrated graphics reserving memory, 32-bit Windows, a BIOS memory limit, or a 'maximum memory' setting in msconfig. Not changed by this tool." -f $m.TotalGB, $m.InstalledGB) } }
     }
     if ($m -and $null -ne $m.NonpagedGB -and ($m.NonpagedGB -gt 2 -or $m.NonpagedGB -gt 0.1 * $m.TotalGB)) { $notes += [pscustomobject]@{ Tone = 'warn'; Text = ("Kernel nonpaged pool is {0:N1} GB, unusually high. A driver (network, antivirus, VPN, virtualization) may be leaking; update drivers and re-check later. One reading is not proof." -f $m.NonpagedGB) } }
@@ -463,7 +463,7 @@ function Invoke-Scan {
         $line = "  RAM health: {0}  (commit {1:N0}% of limit; {2:N1} of {3:N1} GB available)"
         if ($d.Pressure) { Say ($line -f 'UNDER PRESSURE', $d.CommitPct, $m.AvailGB, $m.TotalGB) Yellow } else { Say ($line -f 'OK', $d.CommitPct, $m.AvailGB, $m.TotalGB) Green }
     } else { Say '  RAM health: could not be read on this PC (see notes at the end).' Yellow }
-    if ($d.Top) { Say ("  Biggest user: {0} - {1:N1} GB in {2} process(es)" -f $d.Top.App, ($d.Top.MB / 1024), $d.Top.Procs) }
+    if ($d.Top) { Say ("  Biggest user: {0} - {1:N1} GB in {2}" -f $d.Top.App, ($d.Top.MB / 1024), (Format-Count $d.Top.Procs 'process' 'processes')) }
     if ($acts.Count -eq 0 -and $d.Fail.Count) { Say '  Top actions: none found, but some checks could not run (see notes at the end), so this is not a clean bill of health.' Yellow }
     elseif ($acts.Count -eq 0) { Say '  Top actions: none. This PC is already lean.' Green }
     else {
@@ -531,7 +531,7 @@ function Invoke-Apply {
         $all = @($all | Where-Object { $Only -contains $_.Id })
     }
     $pend = @($all | Where-Object { try { Test-Pending $_ } catch { $false } })
-    foreach ($g in ($pend | Where-Object { Get-Block $_ } | Group-Object { Get-Block $_ })) { Say "Skipping $($g.Count) change(s): $($g.Name)." Yellow }
+    foreach ($g in ($pend | Where-Object { Get-Block $_ } | Group-Object { Get-Block $_ })) { Say "Skipping $(Format-Count $g.Count 'change'): $($g.Name)." Yellow }
     $pend = @($pend | Where-Object { -not (Get-Block $_) })
     if ($Yes -and -not $Only) {
         $med = @($pend | Where-Object { $_.Risk -ne 'Low' })
@@ -545,7 +545,7 @@ function Invoke-Apply {
     $run = @()
     foreach ($g in ($pend | Group-Object Cat)) {
         $low = @($g.Group | Where-Object { $_.Risk -eq 'Low' }); $med = @($g.Group | Where-Object { $_.Risk -ne 'Low' })
-        if ($low.Count -and (Ask "`nApply $($low.Count) Low-risk change(s) in '$($g.Name)'?")) { $run += $low }
+        if ($low.Count -and (Ask "`nApply $(Format-Count $low.Count 'Low-risk change') in '$($g.Name)'?")) { $run += $low }
         foreach ($t in $med) { if (Ask "`nMedium risk: $($t.Desc)`nApply?") { $run += $t } }
     }
     $res = @(Invoke-ApplySet $run)
@@ -614,7 +614,7 @@ function Invoke-Debloat {
     for ($i = 0; $i -lt $apps.Count; $i++) { Say ("  {0,2}  {1}" -f ($i + 1), $apps[$i].Name) }
     $idx = Read-Numbers 'Numbers to remove (e.g. 1,3), a = all, blank = cancel' $apps.Count
     if ($idx.Count -eq 0) { return }
-    if (-not (Ask "Remove $($idx.Count) app(s) for your account? This is NOT covered by -Undo (reinstall from the Microsoft Store)")) { return }
+    if (-not (Ask "Remove $(Format-Count $idx.Count 'app') for your account? This is NOT covered by -Undo (reinstall from the Microsoft Store)")) { return }
     foreach ($r in (Remove-BloatApps @($idx | ForEach-Object { $apps[$_].Name }))) { if ($r.Ok) { Say "  removed  $($r.Name)" Green } else { Say "  FAILED   $($r.Name): $($r.Error)" Red } }
 }
 
@@ -758,7 +758,7 @@ function Invoke-Selftest {
 
     Remove-Item $base -Recurse -Force -ErrorAction SilentlyContinue
     Get-ChildItem $env:TEMP -Filter "ramaltman-selftest-$PID*" -ErrorAction SilentlyContinue | Remove-Item -Force
-    if ($script:fails) { Say "`n$($script:fails) check(s) FAILED" Red } else { Say "`nAll checks passed." Green }
+    if ($script:fails) { Say "`n$(Format-Count $script:fails 'check') FAILED" Red } else { Say "`nAll checks passed." Green }
     exit $script:fails
 }
 
