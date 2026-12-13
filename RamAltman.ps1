@@ -250,6 +250,25 @@ function Get-MemIndex {
     }
     $script:MemIdx
 }
+# People recognise "EPSON Status Monitor 3", not "EPSDNMON": read the product's own description from the program file.
+function Get-FriendlyName($name, $cmd) {
+    try {
+        if ($cmd -match '^\s*"([^"]+)"') { $p = $matches[1] } elseif ($cmd -match '^\s*(.+?\.exe)') { $p = $matches[1] } else { $p = $cmd }
+        $p = [Environment]::ExpandEnvironmentVariables("$p".Trim())
+        if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) {
+            $v = (Get-Item -LiteralPath $p).VersionInfo
+            $d = "$($v.FileDescription)".Trim(); if (-not $d) { $d = "$($v.ProductName)".Trim() }
+            $short = ($name -split '\\')[0] -replace '\.lnk$', ''
+            $d = ($d -replace '\s*-?\s*https?://\S*', '').Trim()
+            # The raw name only helps when it adds something: not when the description already contains it or it is an opaque id.
+            if ($d -and ($d.ToLower().Contains($short.ToLower()) -or $short.Length -gt 24)) { return $d }
+            if ($d) { return "$d ($short)" }
+            return $short
+        }
+    } catch { }
+    ($name -split '\\')[0] -replace '\.lnk$', ''
+}
+
 function Get-ExeName($cmd) {
     if ($cmd -match '^\s*"([^"]+)"') { $p = $matches[1] } elseif ($cmd -match '^\s*(.+?\.exe)') { $p = $matches[1] } else { return $null }
     [IO.Path]::GetFileNameWithoutExtension($p).ToLower()
@@ -294,6 +313,7 @@ function Get-StartupItems {
         $exe = Get-ExeName $i.Cmd
         $i | Add-Member MemMB ($(if ($exe -and $mem.ContainsKey($exe)) { $mem[$exe] } else { 0 }))
         $i | Add-Member Risk (Get-DeferRisk $i.Name)
+        $i | Add-Member Display (Get-FriendlyName $i.Name $i.Cmd)
     }
     $items
 }
@@ -303,7 +323,7 @@ function Get-Catalog {
     $c = @()
     foreach ($i in Get-StartupItems) {
         if ($i.Risk -and $i.Enabled) {
-            $c += New-Reg ("startup:" + $i.Name) 'Startup' $i.Risk "Stop '$($i.Name)' auto-starting (launch it yourself when needed)" $i.App $i.Name ([byte[]](3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) 'Binary' 'StartupOff'
+            $c += New-Reg ("startup:" + $i.Name) 'Startup' $i.Risk "Stop '$($i.Display)' starting with Windows (open it yourself when needed)" $i.App $i.Name ([byte[]](3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) 'Binary' 'StartupOff'
         }
     }
     $c += New-Svc 'svc:DiagTrack' 'Connected User Experiences and Telemetry service: start on demand' 'DiagTrack'
@@ -474,7 +494,7 @@ function Invoke-Scan {
     Say "`n== STARTUP ITEMS ==" Cyan
     foreach ($i in $d.Items | Sort-Object Enabled -Descending) {
         $tag = if (-not $i.Enabled) { 'disabled   ' } elseif ($i.Risk) { "can defer ($($i.Risk))" } else { 'keep/review ' }
-        Say ("  {0,-22} {1,-48} ~{2} MB now" -f $tag, $i.Name.Substring(0, [Math]::Min(48, $i.Name.Length)), $i.MemMB) $(if ($i.Risk -and $i.Enabled) { 'White' } else { 'DarkGray' })
+        Say ("  {0,-22} {1,-48} ~{2} MB now" -f $tag, $i.Display.Substring(0, [Math]::Min(48, $i.Display.Length)), $i.MemMB) $(if ($i.Risk -and $i.Enabled) { 'White' } else { 'DarkGray' })
     }
 
     Say "`n== PREINSTALLED APPS YOU PROBABLY DON'T USE ==" Cyan
@@ -1690,7 +1710,7 @@ function Show-ScanData($d) {
 
     # Advanced tabs
     $u.GridStartup.ItemsSource = @($d.Items | Sort-Object @{ e = { -not $_.Enabled } }, Name | ForEach-Object {
-        [pscustomobject]@{ Name = $_.Name; State = $(if ($_.Enabled) { 'On at sign-in' } else { 'Off' }); MemMB = $_.MemMB; Mem = $(if ($_.MemMB) { "$($_.MemMB) MB" } else { '-' })
+        [pscustomobject]@{ Name = $_.Display; State = $(if ($_.Enabled) { 'On at sign-in' } else { 'Off' }); MemMB = $_.MemMB; Mem = $(if ($_.MemMB) { "$($_.MemMB) MB" } else { '-' })
             Advice = $(if (-not $_.Enabled) { 'Already off.' } elseif ($_.Risk -eq 'Low') { 'Can wait: open it yourself when needed.' } elseif ($_.Risk) { 'Can wait, but it runs a background service you may rely on.' } else { 'Left alone: may be a driver, security or sync tool.' }) } })
     $script:App.BloatRows = @($d.Bloat | ForEach-Object { [pscustomobject]@{ IsSelected = $false; Name = $_.Name; Friendly = ($_.Name -replace '^(Microsoft\.|MicrosoftCorporationII\.|Clipchamp\.)', '') } })
     $u.GridBloat.ItemsSource = $script:App.BloatRows
