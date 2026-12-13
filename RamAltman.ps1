@@ -1384,6 +1384,8 @@ function Invoke-Gui {
         $f = New-Object System.Windows.Media.Animation.DoubleAnimation(0, 1, [TimeSpan]::FromMilliseconds(180))
         $f.BeginTime = [TimeSpan]::FromMilliseconds(70 * $e.Row.GetIndex())
         $e.Row.Opacity = 0; $e.Row.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $f) })
+    # Keyboard: Space ticks or unticks the focused row (focus sits on the cell, not on the checkbox inside it).
+    foreach ($g in @($u.GridChanges, $u.GridBloat)) { $g.add_PreviewKeyDown({ param($s, $e) if ($e.Key -eq 'Space' -and $s.SelectedItem) { Switch-RowTick $s $s.SelectedItem; $e.Handled = $true } }) }
     # Remove is armed only when something is ticked.
     $u.GridBloat.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{ $script:Ui.Window.Dispatcher.BeginInvoke([action]{ Update-BloatButton }) | Out-Null })
 
@@ -1620,6 +1622,22 @@ function Add-Finding($tone, $title, $detail) {
     [void]$sp.Children.Add($t1); [void]$sp.Children.Add($t2)
     [void]$row.Children.Add($ic); [void]$row.Children.Add($sp)
     [void]$script:Ui.ListFindings.Children.Add($row)
+}
+
+function Find-VisualChild($el, [type]$type) {
+    for ($i = 0; $i -lt [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($el); $i++) {
+        $c = [System.Windows.Media.VisualTreeHelper]::GetChild($el, $i)
+        if ($c -is $type) { return $c }
+        $r = Find-VisualChild $c $type; if ($r) { return $r }
+    }
+}
+
+# Toggle through the row's own CheckBox so the binding, the gates (IsEnabled) and the counts all stay in one path.
+function Switch-RowTick($grid, $item) {
+    $row = $grid.ItemContainerGenerator.ContainerFromItem($item)
+    if (-not $row) { return }
+    $cb = Find-VisualChild $row ([System.Windows.Controls.CheckBox])
+    if ($cb -and $cb.IsEnabled) { $cb.IsChecked = -not $cb.IsChecked; Update-Selected; Update-BloatButton }
 }
 
 function Update-BloatButton {

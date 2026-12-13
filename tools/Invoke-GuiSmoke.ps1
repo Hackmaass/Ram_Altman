@@ -42,7 +42,12 @@ $script:GuiHook = {
             { if (-not $script:App.Data) { 'wait' } },
             { & $global:Shot '1_check' },
             { Set-Step 'Review' },
-            { & $global:Shot '2_review' },
+            { & $global:Shot '2_review'
+              # Keyboard: Space on a focused row toggles its tick (and never a locked row).
+              $g = $u.GridChanges; $first = $script:App.Rows[0]; $locked = $script:App.Rows | Where-Object { -not $_.CanSelect } | Select-Object -First 1
+              $before = $first.IsSelected; Switch-RowTick $g $first; $mid = $first.IsSelected; Switch-RowTick $g $first
+              $lb = $null; if ($locked) { $g.ScrollIntoView($locked); $g.UpdateLayout(); $lb = $locked.IsSelected; Switch-RowTick $g $locked }
+              "KEYBOARD: toggle $before->$mid->$($first.IsSelected) lockedUnchanged=$(-not $locked -or ($locked.IsSelected -eq $lb)) applyLabel=[$($u.BtnApply.Content)]" | Out-File (Join-Path $OutDir summary.txt) -Append },
             { Invoke-GuiApply },
             { if ($script:App.Job) { 'wait' } },
             { & $global:Shot '3_done' },
