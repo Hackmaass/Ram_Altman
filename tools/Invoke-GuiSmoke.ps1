@@ -1,0 +1,63 @@
+# Developer tool: opens the real RamAltman window, lets the read-only scan finish, screenshots every step
+# (Check, Review, Done, each Advanced tab) at the default size and at the minimum size, then closes.
+# It changes nothing: Invoke-ApplySet, Invoke-UndoAll and Remove-BloatApps are replaced with stubs before the window opens.
+# Usage: powershell -NoProfile -STA -ExecutionPolicy Bypass -File tools\Invoke-GuiSmoke.ps1 [-OutDir <folder>]
+param([string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'ramaltman_smoke'))
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+Remove-Item (Join-Path $OutDir '*') -Force -ErrorAction SilentlyContinue
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'RamAltman.ps1') -Lib
+try { Initialize-Environment 6>$null } catch { }
+
+# Safety stubs: the smoke run must never write anything.
+function Invoke-ApplySet($tweaks) { $i = 0; foreach ($t in $tweaks) { $i++; [pscustomobject]@{ Id = $t.Id; Error = $(if ($i -eq 2) { 'smoke stub: simulated failure' } else { $null }) } } }
+function Invoke-UndoAll { throw 'smoke stub: undo must not run' }
+function Remove-BloatApps { throw 'smoke stub: removal must not run' }
+function Confirm-Action($Message, $Title) { $global:LastConfirm = $Message; $true }
+
+$script:GuiHook = {
+    param($w)
+    $global:SmokeWin = $w; $global:Stage = 0; $global:Ticks = 0
+    $global:Shot = {
+        param($name)
+        $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap([int]$global:SmokeWin.ActualWidth, [int]$global:SmokeWin.ActualHeight, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
+        $rtb.Render($global:SmokeWin)
+        $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+        $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+        $fs = [IO.File]::Create((Join-Path $OutDir "$name.png")); $enc.Save($fs); $fs.Dispose()
+    }
+    $t = New-Object System.Windows.Threading.DispatcherTimer
+    $t.Interval = [TimeSpan]::FromMilliseconds(700)
+    $t.add_Tick({
+        $global:Ticks++
+        if ($global:Ticks -gt 200) { "TIMEOUT at stage $global:Stage" | Out-File (Join-Path $OutDir summary.txt) -Append; $global:SmokeWin.Close(); return }
+        $u = $script:Ui
+        $steps = @(
+            { if (-not $script:App.Data) { 'wait' } },
+            { & $global:Shot '1_check' },
+            { Set-Step 'Review' },
+            { & $global:Shot '2_review' },
+            { Invoke-GuiApply },
+            { & $global:Shot '3_done' },
+            { Set-Step 'Advanced'; $u.TabsAdvanced.SelectedIndex = 0 },
+            { & $global:Shot '4_adv_startup'; $u.TabsAdvanced.SelectedIndex = 1 },
+            { & $global:Shot '5_adv_apps'; $u.TabsAdvanced.SelectedIndex = 2 },
+            { & $global:Shot '6_adv_security'; $u.TabsAdvanced.SelectedIndex = 3 },
+            { & $global:Shot '7_adv_history'; Set-Step 'Check' -NoAnim; $global:SmokeWin.Width = 920; $global:SmokeWin.Height = 640 },
+            { & $global:Shot '8_check_min'; Set-Step 'Review' -NoAnim },
+            { & $global:Shot '9_review_min' },
+            {
+                $d = $script:App.Data
+                @("verdict: $($u.TxtVerdict.Text)", "sub: $($u.TxtVerdictSub.Text)", "review button: $($u.BtnReview.Content)", "rows: $($script:App.Rows.Count) ticked: $(@($script:App.Rows | Where-Object IsSelected).Count)",
+                  "findings: $($u.ListFindings.Children.Count)", "done title: $($u.TxtDoneTitle.Text)", "confirm text starts: $(([string]$global:LastConfirm).Split("`n")[0])", "fail: $($d.Fail -join '; ')",
+                  "log:", $u.TxtLog.Text) | Out-File (Join-Path $OutDir summary.txt) -Append
+                $global:SmokeWin.Close()
+            }
+        )
+        if ($global:Stage -lt $steps.Count) { $r = & $steps[$global:Stage]; if ($r -ne 'wait') { $global:Stage++ } }
+    })
+    $t.Start()
+}
+Invoke-Gui
+Write-Host "Screenshots and summary in $OutDir"
+Get-Content (Join-Path $OutDir summary.txt)
