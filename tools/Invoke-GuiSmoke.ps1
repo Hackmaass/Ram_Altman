@@ -9,10 +9,16 @@ Remove-Item (Join-Path $OutDir '*') -Force -ErrorAction SilentlyContinue
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'RamAltman.ps1') -Lib
 try { Initialize-Environment 6>$null } catch { }
 
-# Safety stubs: the smoke run must never write anything.
-function Invoke-ApplySet($tweaks) { $i = 0; foreach ($t in $tweaks) { $i++; [pscustomobject]@{ Id = $t.Id; Error = $(if ($i -eq 2) { 'smoke stub: simulated failure' } else { $null }) } } }
+# Safety stubs: the smoke run must never write anything. Changes run on a worker runspace that loads the engine fresh,
+# so the write functions are replaced inside the worker via WorkerPrelude (and here too, for anything on the UI thread).
+$stubs = @'
+function Invoke-ApplySet($tweaks) { $i = 0; foreach ($t in $tweaks) { $i++; Say "  smoke stub  $($t.Id)"; [pscustomobject]@{ Id = $t.Id; Error = $(if ($i -eq 2) { 'smoke stub: simulated failure' } elseif ($i -eq 3) { 'blocked: smoke stub, simulated gate' } else { $null }) } } }
 function Invoke-UndoAll { throw 'smoke stub: undo must not run' }
 function Remove-BloatApps { throw 'smoke stub: removal must not run' }
+function Invoke-Tweak { throw 'smoke stub: no writes' }
+'@
+$script:WorkerPrelude = $stubs
+. ([scriptblock]::Create($stubs))
 function Confirm-Action($Message, $Title) { $global:LastConfirm = $Message; $true }
 
 $script:GuiHook = {
@@ -38,6 +44,7 @@ $script:GuiHook = {
             { Set-Step 'Review' },
             { & $global:Shot '2_review' },
             { Invoke-GuiApply },
+            { if ($script:App.Job) { 'wait' } },
             { & $global:Shot '3_done' },
             { Set-Step 'Advanced'; $u.TabsAdvanced.SelectedIndex = 0 },
             { & $global:Shot '4_adv_startup'; $u.TabsAdvanced.SelectedIndex = 1 },

@@ -23,7 +23,7 @@ STORY: The user sees one sentence about their RAM and why, the apps holding the 
 
 FIRST VIEWPORT: Brand left, three-step stepper top right. Full-width live RAM strip (usable, in use, available, commit bar, health word). Then a 22px verdict sentence with a one-line reason, a two-column body (biggest apps grid left, "what we found" list right), and the primary "Review N safe changes" button bottom right with "Advanced options" beside it.
 
-FORM: Guided three-step check-up with an Advanced drawer; dealt lead, position 5 of 7; seed: 12afb031643edc3e.
+FORM: Guided three-step check-up with an Advanced drawer; dealt lead, position 5 of 7; seed:59c9656d03d03de0.
 
 FINISH: "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
 

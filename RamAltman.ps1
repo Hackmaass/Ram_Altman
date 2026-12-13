@@ -47,6 +47,7 @@ $script:LogSink = $null
 
 # One output sink: the console, or the window's activity log when the GUI sets LogSink.
 function Say($m, $c = 'Gray') { if ($script:LogSink) { & $script:LogSink $m $c } else { Write-Host $m -ForegroundColor $c } }
+function Format-Count($n, $word, $plural) { if (-not $plural) { $plural = $word + 's' }; "$n " + $(if ($n -eq 1) { $word } else { $plural }) }
 function Set-EngineState($managed, $mismatch, $build, $osName) { $script:Managed = $managed; $script:UserMismatch = $mismatch; $script:Build = $build; $script:OsName = $osName }
 function Ask($q) { if ($Yes) { return $true }; return ((Read-Host "$q [y/N]") -match '^(y|yes)$') }
 
@@ -382,7 +383,8 @@ function Get-ScanData {
         $pressure = ($commitPct -ge 85) -or (($availPct -lt 10) -and ($m.PagesIn -gt 100))
     }
     $top = $groups | Select-Object -First 1
-    $pendStartup = @($pend | Where-Object { $_.Id -like 'startup:*' })
+    $pendStartup = @($pend | Where-Object { $_.Id -like 'startup:*' -and -not (Get-Block $_) })
+    $lockedStartup = @($pend | Where-Object { $_.Id -like 'startup:*' -and (Get-Block $_) }).Count
     $startMB = 0
     foreach ($p in $pendStartup) { $i = $items | Where-Object { ('startup:' + $_.Name) -eq $p.Id } | Select-Object -First 1; if ($i) { $startMB += $i.MemMB } }
     $browsers = @($groups | Where-Object { $_.App -match '^(brave|chrome|msedge|firefox|opera|vivaldi)$' -and $_.MB -gt 1500 })
@@ -394,9 +396,9 @@ function Get-ScanData {
     if ($pressure -and $top) { $acts += Act 'warn' "Close or restart $($top.App)" ("It holds {0:N1} GB. One big app matters more than any tweak." -f ($top.MB / 1024)) }
     if ($pressure -and $m.Slots -and $m.SlotsUsed -and ($m.Slots -gt $m.SlotsUsed) -and ($m.TotalGB -le 16)) { $acts += Act 'warn' 'Adding RAM may help' "$($m.SlotsUsed) of $($m.Slots) memory slots are reported in use. Check your model's manual first: some laptops have soldered RAM." }
     foreach ($b in $browsers) { $acts += Act 'info' "Turn on Memory Saver in $($b.App)" ("It holds {0:N1} GB across {1} processes. RamAltman does not change browser settings." -f ($b.MB / 1024), $b.Procs) }
-    if ($pendStartup.Count) { $acts += Act 'info' "$($pendStartup.Count) startup app(s) can wait" "They hold about $startMB MB right now and slow down sign-in. You can still open them yourself." }
-    if ($pendLow.Count) { $acts += Act 'info' "$($pendLow.Count) background feature(s) can be turned off" 'Telemetry, ads and background tasks. Small RAM effect, less background activity. All reversible.' }
-    if ($bl.Count) { $acts += Act 'info' "$($bl.Count) preinstalled app(s) you may not use" 'Remove them from Advanced options. Not covered by Undo; reinstall from the Microsoft Store.' }
+    if ($pendStartup.Count) { $acts += Act 'info' "$(Format-Count $pendStartup.Count 'startup app') can wait" ("They hold about $startMB MB right now and slow down sign-in. You can still open them yourself." + $(if ($lockedStartup) { " $lockedStartup more need administrator rights." } else { '' })) }
+    if ($pendLow.Count) { $acts += Act 'info' "$(Format-Count $pendLow.Count 'background feature') can be turned off" 'Telemetry, ads and background tasks. Small RAM effect, less background activity. All reversible.' }
+    if ($bl.Count) { $acts += Act 'info' "$(Format-Count $bl.Count 'preinstalled app') you may not use" 'Remove them from Advanced options. Not covered by Undo; reinstall from the Microsoft Store.' }
 
     $notes = @()
     if ($m -and $m.InstalledGB) {
@@ -719,6 +721,7 @@ $script:Xaml = @'
         Title="RamAltman - memory check-up" Height="760" Width="1100" MinHeight="640" MinWidth="920"
         WindowStartupLocation="CenterScreen" Background="#141416" Foreground="#EDEDED" FontFamily="Segoe UI" FontSize="13"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Ideal">
+    <Window.TaskbarItemInfo><TaskbarItemInfo x:Name="Taskbar"/></Window.TaskbarItemInfo>
     <Window.Resources>
         <SolidColorBrush x:Key="Ground" Color="#141416"/>
         <SolidColorBrush x:Key="Card" Color="#1E1E22"/>
@@ -991,7 +994,7 @@ $script:Xaml = @'
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="84"/>
+            <RowDefinition Height="68"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
@@ -1103,6 +1106,13 @@ $script:Xaml = @'
                     <TextBlock Text="Ticked changes are the safe ones. Untick anything you want to keep. Every change here can be undone later." FontSize="13" Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,5,0,0"/>
                 </StackPanel>
                 <DataGrid x:Name="GridChanges" Grid.Row="1" AutomationProperties.Name="Proposed changes" CanUserSortColumns="False">
+                    <DataGrid.RowStyle>
+                        <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CanSelect}" Value="False"><Setter Property="Opacity" Value="0.55"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGrid.RowStyle>
                     <DataGrid.Columns>
                         <DataGridTemplateColumn Header="" Width="44">
                             <DataGridTemplateColumn.CellTemplate>
@@ -1135,7 +1145,14 @@ $script:Xaml = @'
                 <Grid Grid.Row="2" Margin="0,14,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <Button x:Name="BtnBack" Content="Back"/>
-                    <TextBlock x:Name="TxtSelected" Grid.Column="1" Text="" Foreground="{StaticResource TextDim}" FontSize="12" VerticalAlignment="Center" Margin="16,0" TextWrapping="Wrap"/>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0">
+                        <TextBlock x:Name="TxtSelected" Text="" Foreground="{StaticResource TextDim}" FontSize="12" TextWrapping="Wrap"/>
+                        <Border x:Name="ApplyBusy" Visibility="Collapsed" Height="3" Width="240" HorizontalAlignment="Left" Margin="0,8,0,0" Background="#26262C" CornerRadius="2" ClipToBounds="True">
+                            <Rectangle x:Name="ApplyBar" Width="70" Fill="{StaticResource Accent}" RadiusX="2" RadiusY="2" HorizontalAlignment="Left">
+                                <Rectangle.RenderTransform><TranslateTransform/></Rectangle.RenderTransform>
+                            </Rectangle>
+                        </Border>
+                    </StackPanel>
                     <Button x:Name="BtnApply" Grid.Column="2" Style="{StaticResource Primary}" Content="Apply changes"/>
                 </Grid>
             </Grid>
@@ -1147,7 +1164,7 @@ $script:Xaml = @'
                 <StackPanel Margin="0,0,0,14">
                     <TextBlock x:Name="TxtDoneTitle" Text="Done" FontSize="24" FontWeight="SemiBold"/>
                     <TextBlock x:Name="TxtDoneSub" FontSize="13" Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,5,0,0"
-                               Text="Restart your PC to feel the full effect: startup and service changes apply from the next sign-in. You can undo everything at any time."/>
+                               Text="Restart your PC to finish: startup and service changes apply from the next sign-in. You can undo everything at any time."/>
                 </StackPanel>
                 <DataGrid x:Name="GridResults" Grid.Row="1" IsReadOnly="True" AutomationProperties.Name="Results">
                     <DataGrid.Columns>
@@ -1159,7 +1176,12 @@ $script:Xaml = @'
                                         <TextBlock x:Name="lb" Text="{Binding Result}" Foreground="#5EE0D3" FontWeight="SemiBold"/>
                                     </StackPanel>
                                     <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding Ok}" Value="False">
+                                        <DataTrigger Binding="{Binding State}" Value="skipped">
+                                            <Setter TargetName="ic" Property="Text" Value="&#xE7BA;"/>
+                                            <Setter TargetName="ic" Property="Foreground" Value="#FFB703"/>
+                                            <Setter TargetName="lb" Property="Foreground" Value="#FFD166"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding State}" Value="failed">
                                             <Setter TargetName="ic" Property="Text" Value="&#xE711;"/>
                                             <Setter TargetName="ic" Property="Foreground" Value="#E63946"/>
                                             <Setter TargetName="lb" Property="Foreground" Value="#FF8A93"/>
@@ -1174,7 +1196,7 @@ $script:Xaml = @'
                 </DataGrid>
                 <Grid Grid.Row="2" Margin="0,14,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <Button x:Name="BtnUndoDone" Content="Undo these changes"/>
+                    <Button x:Name="BtnUndoDone" Content="Undo all changes" ToolTip="Restores every change RamAltman has recorded, including earlier sessions"/>
                     <Button x:Name="BtnCheckAgain" Grid.Column="2" Style="{StaticResource Primary}" Content="Check again"/>
                 </Grid>
             </Grid>
@@ -1275,9 +1297,10 @@ $script:Xaml = @'
         </Grid>
 
         <!-- Activity log -->
-        <Border Grid.Row="4" Margin="0,12,0,0" Background="{StaticResource ConsoleBg}" BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="6" Padding="10,6">
+        <Border Grid.Row="4" Margin="0,12,0,0" Background="{StaticResource ConsoleBg}" BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="6" Padding="10,5,4,5">
             <TextBox x:Name="TxtLog" AutomationProperties.Name="Activity log" Background="Transparent" Foreground="#7FD8CF" FontFamily="Consolas" FontSize="11"
-                     BorderThickness="0" IsReadOnly="True" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
+                     BorderThickness="0" Padding="0" IsReadOnly="True" VerticalScrollBarVisibility="Hidden" TextWrapping="Wrap"
+                     TextBlock.LineHeight="15" TextBlock.LineStackingStrategy="BlockLineHeight"/>
         </Border>
 
         <!-- Status bar -->
@@ -1305,9 +1328,15 @@ function Invoke-Gui {
     $script:Ui = @{ Window = $w }
     $names = 'StepCheck', 'StepCheckText', 'StepReview', 'StepReviewText', 'StepDone', 'StepDoneText', 'TxtRamTotal', 'TxtRamUsed', 'TxtRamFree', 'TxtCommit', 'TxtCommitPct', 'BarCommit', 'TxtHealth',
         'Banner', 'TxtBanner', 'BtnAdmin', 'PageCheck', 'PageReview', 'PageDone', 'PageAdvanced', 'TxtVerdict', 'TxtVerdictSub', 'Scanning', 'ScanBar', 'GridApps', 'ListFindings', 'TxtCheckNote', 'BtnAdvanced', 'BtnReview',
-        'TxtReviewTitle', 'GridChanges', 'BtnBack', 'TxtSelected', 'BtnApply', 'TxtDoneTitle', 'TxtDoneSub', 'GridResults', 'BtnUndoDone', 'BtnCheckAgain', 'BtnAdvBack', 'TabsAdvanced', 'GridStartup', 'GridBloat',
+        'TxtReviewTitle', 'GridChanges', 'BtnBack', 'TxtSelected', 'ApplyBusy', 'ApplyBar', 'BtnApply', 'TxtDoneTitle', 'TxtDoneSub', 'GridResults', 'BtnUndoDone', 'BtnCheckAgain', 'BtnAdvBack', 'TabsAdvanced', 'GridStartup', 'GridBloat',
         'TxtBloatEmpty', 'BtnRemoveApps', 'GridSecurity', 'GridHistory', 'TxtHistoryEmpty', 'BtnSaveReport', 'BtnSaveSupport', 'BtnUndoAll', 'TxtLog', 'TxtStatus', 'TxtMode', 'TxtVersion'
     foreach ($n in $names) { $c = $w.FindName($n); if (-not $c) { throw "UI control '$n' is missing from the XAML" }; $script:Ui[$n] = $c }
+    $script:Ui.Taskbar = $w.TaskbarItemInfo
+    # Fit small screens (1366x768, or 1080p at 150%): never open taller or wider than the work area.
+    $wa = [System.Windows.SystemParameters]::WorkArea
+    if ($wa.Height -lt $w.MinHeight) { $w.MinHeight = [Math]::Max(480, $wa.Height) }
+    if ($wa.Width -lt $w.MinWidth) { $w.MinWidth = [Math]::Max(760, $wa.Width) }
+    $w.Height = [Math]::Min($w.Height, $wa.Height); $w.Width = [Math]::Min($w.Width, $wa.Width)
     $script:App = @{ Data = $null; Job = $null; Rows = @(); BloatRows = @(); Step = 'Check' }
     $script:BrushConv = New-Object System.Windows.Media.BrushConverter
     $script:LogSink = { param($m, $c) Write-GuiLog ($m.Trim()) }
@@ -1348,9 +1377,20 @@ function Invoke-Gui {
     $anim = New-Object System.Windows.Media.Animation.DoubleAnimation(-70, 240, [TimeSpan]::FromMilliseconds(1100))
     $anim.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
     $u.ScanBar.RenderTransform.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $anim)
+    $u.ApplyBar.RenderTransform.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $anim)
+    # Done stamps results in one at a time (fade 180 ms); skipped when Windows animations are off.
+    $u.GridResults.add_LoadingRow({ param($s, $e)
+        if (-not [System.Windows.SystemParameters]::ClientAreaAnimation) { return }
+        $f = New-Object System.Windows.Media.Animation.DoubleAnimation(0, 1, [TimeSpan]::FromMilliseconds(180))
+        $f.BeginTime = [TimeSpan]::FromMilliseconds(70 * $e.Row.GetIndex())
+        $e.Row.Opacity = 0; $e.Row.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $f) })
+    # Remove is armed only when something is ticked.
+    $u.GridBloat.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{ $script:Ui.Window.Dispatcher.BeginInvoke([action]{ Update-BloatButton }) | Out-Null })
 
     $w.add_ContentRendered({ Start-GuiScan })
-    $w.add_Closed({ $script:LiveTimer.Stop() })
+    # Never let the window close in the middle of a change: the worker would be torn down between record and write.
+    $w.add_Closing({ param($s, $e) $j = $script:App.Job; if ($j -and $j.Writes) { $e.Cancel = $true; Write-GuiLog "Please wait: $($j.Name) is still running. Closing now could leave a change half-made." } })
+    $w.add_Closed({ $script:LiveTimer.Stop(); $j = $script:App.Job; if ($j) { try { $j.Ps.Stop(); $j.Ps.Dispose() } catch { } } })
     if ($script:GuiHook) { & $script:GuiHook $w }
     [void]$w.ShowDialog()
 }
@@ -1358,7 +1398,8 @@ function Invoke-Gui {
 function Write-GuiLog($m) {
     $t = $script:Ui.TxtLog
     if ($t.Text.Length -gt 100000) { $t.Text = $t.Text.Substring(50000) }
-    $t.AppendText(("{0:HH:mm:ss}  {1}`r`n" -f (Get-Date), $m)); $t.ScrollToEnd()
+    # Separator goes before each line: a trailing newline would leave the last visible line blank.
+    $t.AppendText(("{0}{1:HH:mm:ss}  {2}" -f $(if ($t.Text.Length) { "`r`n" } else { '' }), (Get-Date), $m)); $t.ScrollToEnd()
     $script:Ui.TxtStatus.Text = $m
 }
 
@@ -1434,37 +1475,66 @@ function Update-Strip {
     } catch { }
 }
 
-# Read-only scan on a worker runspace so the window stays responsive. The worker loads this same file with -Lib.
-function Start-GuiScan {
-    if ($script:App.Job) { return }
+# Every scan and every change runs on a worker runspace so the window never freezes (a restore point alone can take 20 s+).
+# The worker loads this same file with -Lib and re-checks every gate itself: nothing is trusted from the window.
+# $script:WorkerPrelude is empty in the product; the smoke test uses it to stub out every write.
+$script:WorkerPrelude = ''
+function Start-GuiJob($Name, [string]$Work, $Payload, [scriptblock]$OnDone, [switch]$Writes) {
+    if ($script:App.Job) { Write-GuiLog 'Please wait: RamAltman is still busy.'; return $false }
+    $ps = [PowerShell]::Create()
+    $script = "param(`$Engine, `$Managed, `$Mismatch, `$Build, `$OsName, `$Payload)`n. `$Engine -Lib`nSet-EngineState `$Managed `$Mismatch `$Build `$OsName`n$script:WorkerPrelude`nLoad-Log`n$Work"
+    [void]$ps.AddScript($script).AddArgument($script:EnginePath).AddArgument($script:Managed).AddArgument($script:UserMismatch).AddArgument($script:Build).AddArgument($script:OsName).AddArgument($Payload)
+    $script:App.Job = @{ Name = $Name; Ps = $ps; Async = $ps.BeginInvoke(); Started = Get-Date; OnDone = $OnDone; Writes = [bool]$Writes; Seen = 0 }
+    Set-Busy $true
+    if (-not $script:JobTimer) {
+        $script:JobTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $script:JobTimer.Interval = [TimeSpan]::FromMilliseconds(120)
+        $script:JobTimer.add_Tick({
+            $j = $script:App.Job
+            if (-not $j) { $script:JobTimer.Stop(); return }
+            # Stream the worker's progress lines (Say -> Write-Host -> Information stream) into the activity log as they happen.
+            $info = $j.Ps.Streams.Information
+            while ($j.Seen -lt $info.Count) { $line = "$($info[$j.Seen].MessageData)".Trim(); $j.Seen++; if ($line) { Write-GuiLog $line } }
+            if (-not $j.Async.IsCompleted) { return }
+            $script:JobTimer.Stop(); $script:App.Job = $null
+            $out = $null; $err = $null
+            try { $all = @($j.Ps.EndInvoke($j.Async)); $out = if ($all.Count -eq 1) { $all[0] } elseif ($all.Count) { $all } else { $null } } catch { $err = $_.Exception.InnerException; if (-not $err) { $err = $_.Exception }; $err = $err.Message }
+            if (-not $err -and $j.Ps.Streams.Error.Count) { $err = "$($j.Ps.Streams.Error[0])" }
+            $j.Ps.Dispose()
+            Set-Busy $false
+            if ($err) { Write-GuiLog "$($j.Name) stopped: $err" }
+            & $j.OnDone $out $err ((Get-Date) - $j.Started).TotalSeconds
+        })
+    }
+    $script:JobTimer.Start()
+    $true
+}
+
+function Set-Busy($busy) {
     $u = $script:Ui
+    foreach ($b in @($u.BtnApply, $u.BtnBack, $u.BtnUndoDone, $u.BtnCheckAgain, $u.BtnUndoAll, $u.BtnRemoveApps, $u.BtnAdmin, $u.BtnSaveReport, $u.BtnSaveSupport, $u.BtnAdvBack, $u.BtnAdvanced)) {
+        if ($busy) { $b.Tag = $b.IsEnabled; $b.IsEnabled = $false } elseif ($null -ne $b.Tag) { $b.IsEnabled = [bool]$b.Tag; $b.Tag = $null }
+    }
+    $u.GridChanges.IsEnabled = -not $busy
+    $u.Taskbar.ProgressState = if ($busy) { 'Indeterminate' } else { 'None' }
+    $u.ApplyBusy.Visibility = if ($busy -and $script:App.Step -eq 'Review') { 'Visible' } else { 'Collapsed' }
+    $u.Window.Cursor = if ($busy) { [System.Windows.Input.Cursors]::AppStarting } else { $null }
+    if (-not $busy) { Update-BloatButton }
+}
+
+function Start-GuiScan {
+    $u = $script:Ui
+    $ok = Start-GuiJob 'Check' 'Get-ScanData' $null {
+        param($out, $err, $secs)
+        $script:Ui.Scanning.Visibility = 'Collapsed'
+        if ($out) { Write-GuiLog ("Check finished in {0:N1}s. Nothing was changed." -f $secs); Show-ScanData $out }
+        else { $script:Ui.TxtVerdict.Text = 'The check could not finish.'; $script:Ui.TxtVerdictSub.Text = 'See the activity log below. Nothing was changed.' }
+    }
+    if (-not $ok) { return }
     $u.Scanning.Visibility = 'Visible'; $u.BtnReview.IsEnabled = $false
     $u.TxtVerdict.Text = 'Checking your PC...'
     $u.TxtVerdictSub.Text = 'Reading memory, startup apps and Windows settings. Nothing is changed.'
-    Write-GuiLog 'Scanning (read-only)...'
-    $ps = [PowerShell]::Create()
-    [void]$ps.AddScript({
-        param($Engine, $Managed, $Mismatch, $Build, $OsName)
-        . $Engine -Lib
-        Set-EngineState $Managed $Mismatch $Build $OsName
-        Load-Log
-        Get-ScanData
-    }.ToString()).AddArgument($script:EnginePath).AddArgument($script:Managed).AddArgument($script:UserMismatch).AddArgument($script:Build).AddArgument($script:OsName)
-    $script:App.Job = @{ Ps = $ps; Async = $ps.BeginInvoke(); Started = Get-Date }
-    $script:JobTimer = New-Object System.Windows.Threading.DispatcherTimer
-    $script:JobTimer.Interval = [TimeSpan]::FromMilliseconds(150)
-    $script:JobTimer.add_Tick({
-        $j = $script:App.Job
-        if (-not $j -or -not $j.Async.IsCompleted) { return }
-        $script:JobTimer.Stop(); $script:App.Job = $null
-        $out = $null
-        try { $out = @($j.Ps.EndInvoke($j.Async)) | Select-Object -Last 1 } catch { Write-GuiLog "Scan failed: $($_.Exception.Message)" }
-        $j.Ps.Dispose()
-        $script:Ui.Scanning.Visibility = 'Collapsed'
-        if ($out) { Write-GuiLog ("Scan finished in {0:N1}s." -f ((Get-Date) - $j.Started).TotalSeconds); Show-ScanData $out }
-        else { $script:Ui.TxtVerdict.Text = 'The check could not finish.'; $script:Ui.TxtVerdictSub.Text = 'See the activity log below. Nothing was changed.' }
-    })
-    $script:JobTimer.Start()
+    Write-GuiLog 'Checking (read-only)...'
 }
 
 function Show-ScanData($d) {
@@ -1499,7 +1569,7 @@ function Show-ScanData($d) {
     $u.GridChanges.ItemsSource = $script:App.Rows
     $ready = @($script:App.Rows | Where-Object CanSelect).Count
     $u.BtnReview.IsEnabled = ($ready -gt 0)
-    $u.BtnReview.Content = if ($ready) { "Review $ready change(s)" } else { 'Nothing to change' }
+    $u.BtnReview.Content = if ($ready) { 'Review ' + (Format-Count $ready 'change') } else { 'Nothing to change' }
     $locked = $script:App.Rows.Count - $ready
     $u.TxtCheckNote.Text = if ($locked) { "$locked more need administrator rights or are blocked on this PC." } else { '' }
     Update-Selected
@@ -1511,7 +1581,7 @@ function Show-ScanData($d) {
     $script:App.BloatRows = @($d.Bloat | ForEach-Object { [pscustomobject]@{ IsSelected = $false; Name = $_.Name; Friendly = ($_.Name -replace '^(Microsoft\.|MicrosoftCorporationII\.|Clipchamp\.)', '') } })
     $u.GridBloat.ItemsSource = $script:App.BloatRows
     $u.TxtBloatEmpty.Visibility = if ($script:App.BloatRows.Count) { 'Collapsed' } else { 'Visible' }
-    $u.BtnRemoveApps.IsEnabled = ($script:App.BloatRows.Count -gt 0) -and -not ($script:Managed -or $script:UserMismatch)
+    Update-BloatButton
     $u.GridSecurity.ItemsSource = @($d.Checks | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Detail = $_.Detail; Mark = $(if ($null -eq $_.Ok) { 'unknown' } elseif ($_.Ok) { 'ok' } else { 'warn' }) } })
     Show-History
     Update-Strip
@@ -1539,13 +1609,21 @@ function Add-Finding($tone, $title, $detail) {
     [void]$script:Ui.ListFindings.Children.Add($row)
 }
 
+function Update-BloatButton {
+    $n = @($script:App.BloatRows | Where-Object IsSelected).Count
+    $b = $script:Ui.BtnRemoveApps
+    if ($script:App.Job) { return }
+    $b.IsEnabled = ($n -gt 0) -and -not ($script:Managed -or $script:UserMismatch)
+    $b.Content = if ($n) { 'Remove ' + (Format-Count $n 'app') } else { 'Remove ticked apps' }
+}
+
 function Update-Selected {
     $sel = @($script:App.Rows | Where-Object { $_.IsSelected -and $_.CanSelect })
     $med = @($sel | Where-Object { $_.Risk -ne 'Low' }).Count
     $u = $script:Ui
     $u.BtnApply.IsEnabled = ($sel.Count -gt 0)
-    $u.BtnApply.Content = if ($sel.Count) { "Apply $($sel.Count) change(s)" } else { 'Apply changes' }
-    $u.TxtReviewTitle.Text = "Review $(@($script:App.Rows | Where-Object CanSelect).Count) change(s)"
+    $u.BtnApply.Content = if ($sel.Count) { 'Apply ' + (Format-Count $sel.Count 'change') } else { 'Apply changes' }
+    $u.TxtReviewTitle.Text = 'Review ' + (Format-Count @($script:App.Rows | Where-Object CanSelect).Count 'change')
     $u.TxtSelected.Text = "$($sel.Count) ticked" + $(if ($med) { ", including $med Medium-risk" } else { '' }) + $(if ($script:IsAdmin) { '. A restore point is created first when Windows allows it.' } else { '.' })
 }
 
@@ -1554,20 +1632,38 @@ function Invoke-GuiApply {
     if (-not $sel.Count) { return }
     $lines = ($sel | Select-Object -First 12 | ForEach-Object { " - $($_.Desc)" }) -join "`n"
     if ($sel.Count -gt 12) { $lines += "`n - and $($sel.Count - 12) more" }
-    if (-not (Confirm-Action "Apply these $($sel.Count) change(s)?`n`n$lines`n`nEach one is recorded first, so Undo can restore it exactly.")) { return }
-    $u = $script:Ui; $u.BtnApply.IsEnabled = $false; $u.TxtStatus.Text = 'Applying...'
-    $u.Window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        Load-Log
-        # Gates are re-checked on this thread against the real state, never trusted from the scan.
-        $res = @(Invoke-ApplySet @($sel | ForEach-Object { $_.Tweak }))
-    } finally { $u.Window.Cursor = $null }
-    $ok = @($res | Where-Object { -not $_.Error }).Count; $bad = $res.Count - $ok
-    $u.GridResults.ItemsSource = @($res | ForEach-Object {
-        $r = $_; $row = $sel | Where-Object { $_.Id -eq $r.Id } | Select-Object -First 1
-        [pscustomobject]@{ Ok = (-not $r.Error); Result = $(if ($r.Error) { 'Not changed' } else { 'Done' }); Desc = $row.Desc; Note = $(if ($r.Error) { "$($r.Error). Rolled back." } else { 'Recorded in the undo log.' }) } })
-    $u.TxtDoneTitle.Text = if ($bad) { "Done: $ok applied, $bad not changed." } else { "Done: $ok change(s) applied." }
-    Write-GuiLog "Applied $ok, not changed $bad."
+    if (-not (Confirm-Action "Apply $(Format-Count $sel.Count 'change')?`n`n$lines`n`nEach one is recorded first, so Undo can restore it exactly.")) { return }
+    $script:App.Applying = $sel
+    # Only ids cross over: the worker rebuilds each change from its own catalog and re-checks the gates against the real state.
+    $ok = Start-GuiJob 'Apply' '$ids = @($Payload); Invoke-ApplySet @(Get-Catalog | Where-Object { $ids -contains $_.Id })' @($sel | ForEach-Object Id) {
+        param($out, $err, $secs)
+        Show-ApplyResults $script:App.Applying $out $err
+    } -Writes
+    if ($ok) {
+        $script:Ui.TxtSelected.Text = "Applying $(Format-Count $sel.Count 'change')" + $(if ($script:IsAdmin) { ', creating a restore point first. This can take a minute.' } else { '...' })
+        Write-GuiLog "Applying $(Format-Count $sel.Count 'change')..."
+    }
+}
+
+function Show-ApplyResults($sel, $out, $err) {
+    $u = $script:Ui
+    try { Load-Log } catch { }
+    $logged = @($script:Log.Entries | ForEach-Object Id)
+    $byId = @{}; foreach ($r in @($out)) { if ($r -and $r.Id) { $byId[$r.Id] = $r } }
+    $rows = @(foreach ($r in $sel) {
+        $res = $byId[$r.Id]
+        if ($res -and -not $res.Error) { $state = 'done'; $note = if ($logged -contains $r.Id) { 'Recorded in the undo log.' } else { 'Already set this way.' } }
+        elseif ($res -and "$($res.Error)" -like 'blocked:*') { $state = 'skipped'; $why = "$($res.Error)".Substring(8).Trim(); $note = 'Not attempted: ' + $why + '.' }
+        elseif ($res) { $state = 'failed'; $note = "$($res.Error). Rolled back, nothing was left half-changed." }
+        else { $state = 'failed'; $note = 'Not reached' + $(if ($err) { ": $err" } else { '.' }) }
+        [pscustomobject]@{ State = $state; Result = @{ done = 'Done'; skipped = 'Skipped'; failed = 'Not changed' }[$state]; Desc = $r.Desc; Note = $note }
+    })
+    $ok = @($rows | Where-Object State -eq 'done').Count; $skip = @($rows | Where-Object State -eq 'skipped').Count; $bad = @($rows | Where-Object State -eq 'failed').Count
+    $u.GridResults.ItemsSource = $rows
+    $parts = @("$ok applied"); if ($skip) { $parts += "$skip skipped" }; if ($bad) { $parts += "$bad not changed" }
+    $u.TxtDoneTitle.Text = if ($skip -or $bad) { 'Done: ' + ($parts -join ', ') + '.' } else { 'Done: ' + (Format-Count $ok 'change') + ' applied.' }
+    if ($bad) { $u.Taskbar.ProgressValue = 1; $u.Taskbar.ProgressState = 'Error' }
+    Write-GuiLog ('Result: ' + ($parts -join ', ') + '.')
     Show-History
     Set-Step 'Done'
 }
@@ -1576,11 +1672,17 @@ function Invoke-GuiUndo {
     Load-Log
     $n = $script:Log.Entries.Count
     if (-not $n) { Write-GuiLog 'Nothing to undo.'; return }
-    if (-not (Confirm-Action "Undo all $n change(s) RamAltman made?`n`nEach setting goes back exactly as it was before. Removed apps are not affected.")) { return }
-    $left = Invoke-UndoAll
-    Write-GuiLog $(if ($left) { "$left change(s) could not be undone; they stay in the history." } else { "All $n change(s) undone. Restart to finish restoring startup and service settings." })
-    Show-History
-    Start-GuiScan; Set-Step 'Check'
+    if (-not (Confirm-Action "Undo all $(Format-Count $n 'change') RamAltman made?`n`nEach setting goes back exactly as it was before. Removed apps are not affected.")) { return }
+    $script:App.UndoCount = $n
+    $ok = Start-GuiJob 'Undo' 'Invoke-UndoAll' $null {
+        param($out, $err, $secs)
+        $n = $script:App.UndoCount
+        if ($err) { } elseif ($out) { Write-GuiLog "$(Format-Count $out 'change') could not be undone; they stay in the history." }
+        else { Write-GuiLog "All $(Format-Count $n 'change') undone. Restart to finish restoring startup and service settings." }
+        Show-History
+        Set-Step 'Check'; Start-GuiScan
+    } -Writes
+    if ($ok) { Write-GuiLog "Undoing $(Format-Count $n 'change')..." }
 }
 
 function Show-History {
@@ -1599,12 +1701,14 @@ function Invoke-GuiRemoveApps {
     $sel = @($script:App.BloatRows | Where-Object IsSelected)
     if (-not $sel.Count) { Write-GuiLog 'Tick the apps to remove first.'; return }
     $list = ($sel | ForEach-Object { " - $($_.Friendly)" }) -join "`n"
-    if (-not (Confirm-Action "Remove $($sel.Count) app(s) for your account?`n`n$list`n`nUndo cannot bring these back. You can reinstall them from the Microsoft Store." 'Remove apps')) { return }
-    $u = $script:Ui; $u.Window.Cursor = [System.Windows.Input.Cursors]::Wait
-    try {
-        foreach ($r in (Remove-BloatApps @($sel | ForEach-Object Name))) { Write-GuiLog $(if ($r.Ok) { "Removed $($r.Name)." } else { "Could not remove $($r.Name): $($r.Error)" }) }
-    } finally { $u.Window.Cursor = $null }
-    Start-GuiScan
+    if (-not (Confirm-Action "Remove $(Format-Count $sel.Count 'app') for your account?`n`n$list`n`nUndo cannot bring these back. You can reinstall them from the Microsoft Store." 'Remove apps')) { return }
+    # Remove-BloatApps itself refuses anything that is not on the built-in list.
+    $ok = Start-GuiJob 'Remove apps' 'if ($script:Managed -or $script:UserMismatch) { throw "app removal is blocked on this PC" }; @(Remove-BloatApps @($Payload))' @($sel | ForEach-Object Name) {
+        param($out, $err, $secs)
+        foreach ($r in @($out)) { if ($r) { Write-GuiLog $(if ($r.Ok) { "Removed $($r.Name)." } else { "Could not remove $($r.Name): $($r.Error)" }) } }
+        Start-GuiScan
+    } -Writes
+    if ($ok) { Write-GuiLog "Removing $(Format-Count $sel.Count 'app')..." }
 }
 
 function Save-GuiReport([switch]$WithLog) {
