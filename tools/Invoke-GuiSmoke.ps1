@@ -53,6 +53,36 @@ $script:GuiHook = {
             { & $global:Shot '7_adv_history'; Set-Step 'Check' -NoAnim; $global:SmokeWin.Width = 920; $global:SmokeWin.Height = 640 },
             { & $global:Shot '8_check_min'; Set-Step 'Review' -NoAnim },
             { & $global:Shot '9_review_min' },
+            # Real round trip through the window's worker path, on a scratch HKCU value and a temporary undo log only.
+            {
+                $global:RtDir = Join-Path ([IO.Path]::GetTempPath()) ('ramaltman_rt_' + [guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Path $global:RtDir -Force | Out-Null
+                $global:RtLog = Join-Path $global:RtDir 'undo-log.json'
+                New-Item -Path 'HKCU:\Software\RamAltmanSmoke\K' -Force | Out-Null
+                Set-ItemProperty -Path 'HKCU:\Software\RamAltmanSmoke\K' -Name V -Value 5 -Type DWord
+                $script:LogPath = $global:RtLog
+                $script:WorkerPrelude = "`$script:LogPath = '$($global:RtLog)'`nfunction Get-Catalog { New-Reg 'smoke:rt' 'Smoke' 'Low' 'Smoke scratch value' 'HKCU:\Software\RamAltmanSmoke\K' 'V' 1 }"
+                $tw = New-Reg 'smoke:rt' 'Smoke' 'Low' 'Smoke scratch value' 'HKCU:\Software\RamAltmanSmoke\K' 'V' 1
+                $script:App.Rows = @([pscustomobject]@{ IsSelected = $true; CanSelect = $true; Id = $tw.Id; Desc = $tw.Desc; Loses = ''; Risk = 'Low'; RiskText = 'Low'; Status = 'Ready'; Tweak = $tw })
+                Invoke-GuiApply
+            },
+            { if ($script:App.Job) { 'wait' } },
+            {
+                $v = (Get-ItemProperty 'HKCU:\Software\RamAltmanSmoke\K').V
+                $logged = (Test-Path $global:RtLog) -and ((Get-Content $global:RtLog -Raw) -match 'smoke:rt')
+                $note = @($u.GridResults.ItemsSource)[0].Note
+                $global:RtApply = "ROUNDTRIP apply: value=$v (want 1) logged=$logged note=[$note]"
+                Invoke-GuiUndo
+            },
+            { if ($script:App.Job) { 'wait' } },
+            { if ($script:App.Job) { 'wait' } },
+            {
+                $v = (Get-ItemProperty 'HKCU:\Software\RamAltmanSmoke\K').V
+                $real = Join-Path $env:LOCALAPPDATA 'RamAltman\undo-log.json'
+                @($global:RtApply, "ROUNDTRIP undo: value=$v (want 5) tempLogCleared=$(-not (Test-Path $global:RtLog)) step=$($script:App.Step) realLogExists=$(Test-Path $real)") | Out-File (Join-Path $OutDir summary.txt) -Append
+                Remove-Item 'HKCU:\Software\RamAltmanSmoke' -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-Item $global:RtDir -Recurse -Force -ErrorAction SilentlyContinue
+            },
             {
                 $d = $script:App.Data
                 @("verdict: $($u.TxtVerdict.Text)", "sub: $($u.TxtVerdictSub.Text)", "review button: $($u.BtnReview.Content)", "rows: $($script:App.Rows.Count) ticked: $(@($script:App.Rows | Where-Object IsSelected).Count)",

@@ -1387,12 +1387,25 @@ function Invoke-Gui {
     # Remove is armed only when something is ticked.
     $u.GridBloat.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{ $script:Ui.Window.Dispatcher.BeginInvoke([action]{ Update-BloatButton }) | Out-Null })
 
-    $w.add_ContentRendered({ Start-GuiScan })
+    $w.add_ContentRendered({ Set-OwnConsole $false; Start-GuiScan })
     # Never let the window close in the middle of a change: the worker would be torn down between record and write.
     $w.add_Closing({ param($s, $e) $j = $script:App.Job; if ($j -and $j.Writes) { $e.Cancel = $true; Write-GuiLog "Please wait: $($j.Name) is still running. Closing now could leave a change half-made." } })
     $w.add_Closed({ $script:LiveTimer.Stop(); $j = $script:App.Job; if ($j) { try { $j.Ps.Stop(); $j.Ps.Dispose() } catch { } } })
     if ($script:GuiHook) { & $script:GuiHook $w }
     [void]$w.ShowDialog()
+}
+
+# Started from RamAltman.cmd, the console behind the window only confuses people (and closing it would kill the window).
+# Hide it while the window is open; a console the user opened themselves (no RAMALTMAN_LAUNCHER) is never touched.
+function Set-OwnConsole([bool]$visible) {
+    if ($env:RAMALTMAN_LAUNCHER -ne '1') { return }
+    try {
+        if (-not ('RamAltman.Con' -as [type])) {
+            Add-Type -Namespace RamAltman -Name Con -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);'
+        }
+        $h = [RamAltman.Con]::GetConsoleWindow()
+        if ($h -ne [IntPtr]::Zero) { [void][RamAltman.Con]::ShowWindow($h, $(if ($visible) { 5 } else { 0 })) }
+    } catch { }
 }
 
 function Write-GuiLog($m) {
@@ -1721,7 +1734,7 @@ function Save-GuiReport([switch]$WithLog) {
 
 function Restart-GuiAsAdmin {
     try {
-        Start-Process powershell.exe -Verb RunAs -ErrorAction Stop -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$script:EnginePath`" -Gui"
+        Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ErrorAction Stop -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -File `"$script:EnginePath`" -Gui"
         $script:Ui.Window.Close()   # the new window waits for this one to release the lock
     } catch { Write-GuiLog 'Staying as a standard user (administrator rights were not granted).' }
 }
@@ -1745,7 +1758,15 @@ if ($Apply -or $Undo -or (-not ($Scan -or $Report -or $Support -or $Selftest))) 
     $script:Mutex = New-Object System.Threading.Mutex($false, 'Local\RamAltmanLock')
     # Wait briefly: "Restart as administrator" starts the new window just before the old one closes.
     $got = $false; try { $got = $script:Mutex.WaitOne(5000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
-    if (-not $got) { Say 'Another RamAltman window is already making changes. Close it first.' Yellow; exit 3 }
+    if (-not $got) {
+        # A second double-click should bring the open window forward, not print to a console that is about to close.
+        if ($script:WantGui) {
+            $shown = $false
+            try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate('RamAltman - memory check-up'); $shown = $true } catch { }
+            if (-not $shown) { try { Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('RamAltman is already open in another window.', 'RamAltman') } catch { } }
+        }
+        Say 'Another RamAltman window is already open. Close it first.' Yellow; exit 3
+    }
 }
 if ($Selftest) { Invoke-Selftest }
 elseif ($Undo) { Load-Log; [void](Invoke-UndoAll) }
@@ -1756,5 +1777,5 @@ elseif ($Scan) { Load-Log; Invoke-Scan }
 elseif ($Menu) { Load-Log; Invoke-Menu }
 else {
     Load-Log
-    try { Invoke-Gui } catch { Say "The window could not open ($($_.Exception.Message)). Opening the text menu instead." Yellow; Invoke-Menu }
+    try { Invoke-Gui } catch { Set-OwnConsole $true; Say "The window could not open ($($_.Exception.Message)). Opening the text menu instead." Yellow; Invoke-Menu }
 }

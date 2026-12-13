@@ -21,6 +21,8 @@ exit /b
 :noadmin
 echo Continuing without administrator rights: reports work, and only your own per-user settings can be changed.
 :run
+rem Tells the window it may hide this console while it is open.
+set "RAMALTMAN_LAUNCHER=1"
 powershell -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0RamAltman.ps1" %*
 rem The window needs no "press a key" prompt; console modes keep it so their output stays readable.
 if "%~1"=="" exit /b
