@@ -1593,11 +1593,19 @@ function Start-GuiJob($Name, [string]$Kind, $Payload, [scriptblock]$OnDone, [swi
             $j = $script:App.Job
             if (-not $j) { $script:JobTimer.Stop(); return }
             Read-JobProgress $j
-            if (-not $j.Proc.HasExited) { return }
+            if (-not $j.Proc.HasExited) {
+                $age = ((Get-Date) - $j.Started).TotalSeconds
+                # A read-only job that hangs (a stuck WMI query, say) is stopped: nothing it does can be left half-made.
+                if (-not $j.Writes -and $age -gt 120) { $j.TimedOut = $true; try { $j.Proc.Kill() } catch { } }
+                # A change is never killed mid-write; just say it is still going.
+                elseif ($j.Writes -and $age -gt 45 -and -not $j.Warned) { $j.Warned = $true; Write-GuiLog "$($j.Name) is still working (a restore point can take a minute or two). Please leave the window open." }
+                return
+            }
             $script:JobTimer.Stop(); $script:App.Job = $null
             Read-JobProgress $j
             $out = $null; $err = $null
             try {
+                if ($j.TimedOut) { throw 'it took longer than 2 minutes and was stopped. Nothing was changed; try Check again' }
                 if (-not (Test-Path -LiteralPath $j.Out)) { throw "the worker ended without a result (exit code $($j.Proc.ExitCode))" }
                 $res = [Management.Automation.PSSerializer]::Deserialize([IO.File]::ReadAllText($j.Out))
                 if (-not $res.Ok) { throw $res.Error }
@@ -1862,12 +1870,13 @@ function Invoke-GuiRemoveApps {
     if ($ok) { Write-GuiLog "Removing $(Format-Count $sel.Count 'app')..." }
 }
 
+# A report runs a full check, so it goes through the worker like everything else (no freeze, no modules left in the window).
 function Save-GuiReport([switch]$WithLog) {
-    $u = $script:Ui; $u.Window.Cursor = [System.Windows.Input.Cursors]::Wait
-    $sink = $script:LogSink; $script:LogSink = $null
-    try { $f = Save-Report -WithLog:$WithLog -Quiet 6>$null } finally { $script:LogSink = $sink; $u.Window.Cursor = $null }
-    Write-GuiLog "Saved on this PC only: $f"
-    Start-Process explorer.exe "/select,`"$f`""
+    $ok = Start-GuiJob 'Save report' $(if ($WithLog) { 'Support' } else { 'Report' }) $null {
+        param($out, $err, $secs)
+        if ($out -and (Test-Path -LiteralPath "$out")) { Write-GuiLog "Saved on this PC only (nothing is uploaded): $out"; Start-Process explorer.exe "/select,`"$out`"" }
+    }
+    if ($ok) { Write-GuiLog 'Writing the report (read-only check)...' }
 }
 
 function Restart-GuiAsAdmin {
@@ -1892,6 +1901,8 @@ function Invoke-Worker($kind, $dir) {
             'Apply' { Invoke-ApplySet @(Get-Catalog | Where-Object { $payload -contains $_.Id }) }
             'Undo' { Invoke-UndoAll }
             'RemoveApps' { if ($script:Managed -or $script:UserMismatch) { throw 'app removal is blocked on this PC' }; Remove-BloatApps $payload }
+            'Report' { $script:LogSink = $null; Save-Report -Quiet 6>$null }
+            'Support' { $script:LogSink = $null; Save-Report -WithLog -Quiet 6>$null }
             default { throw "unknown job '$kind'" }
         }
         $res = @{ Ok = $true; Result = @($r) }
