@@ -1,24 +1,36 @@
-# Developer tool: opens the real RamAltman window, lets the read-only scan finish, screenshots every step
-# (Check, Review, Done, each Advanced tab) at the default size and at the minimum size, then closes.
-# It changes nothing: Invoke-ApplySet, Invoke-UndoAll and Remove-BloatApps are replaced with stubs before the window opens.
-# Usage: powershell -NoProfile -STA -ExecutionPolicy Bypass -File tools\Invoke-GuiSmoke.ps1 [-OutDir <folder>]
+# Developer tool: opens the real RamAltman window, lets the read-only check finish, screenshots every step
+# (Check, Review, Done, each Advanced tab, the pressure / lean / managed states) at the default and minimum sizes,
+# checks keyboard ticking, then applies and undoes one scratch HKCU value through the window to prove the round trip.
+# It runs a temporary COPY of RamAltman.ps1 with stubs injected, so the window's worker processes load the stubs too:
+#   RAMALTMAN_SMOKE=stub       every write function is replaced (Apply returns simulated results, Undo/removal throw)
+#   RAMALTMAN_SMOKE=roundtrip  the catalog is one scratch HKCU value and the undo log is a temporary file
+# The product itself has no test hooks. Usage: powershell -NoProfile -STA -ExecutionPolicy Bypass -File tools\Invoke-GuiSmoke.ps1 [-OutDir <folder>]
 param([string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) 'ramaltman_smoke'))
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 Remove-Item (Join-Path $OutDir '*') -Force -ErrorAction SilentlyContinue
-. (Join-Path (Split-Path -Parent $PSScriptRoot) 'RamAltman.ps1') -Lib
-try { Initialize-Environment 6>$null } catch { }
 
-# Safety stubs: the smoke run must never write anything. Changes run on a worker runspace that loads the engine fresh,
-# so the write functions are replaced inside the worker via WorkerPrelude (and here too, for anything on the UI thread).
-$stubs = @'
-function Invoke-ApplySet($tweaks) { $i = 0; foreach ($t in $tweaks) { $i++; Say "  smoke stub  $($t.Id)"; [pscustomobject]@{ Id = $t.Id; Error = $(if ($i -eq 2) { 'smoke stub: simulated failure' } elseif ($i -eq 3) { 'blocked: smoke stub, simulated gate' } else { $null }) } } }
-function Invoke-UndoAll { throw 'smoke stub: undo must not run' }
-function Remove-BloatApps { throw 'smoke stub: removal must not run' }
-function Invoke-Tweak { throw 'smoke stub: no writes' }
+$work = Join-Path ([IO.Path]::GetTempPath()) ('ramaltman_smoke_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work -Force | Out-Null
+$copy = Join-Path $work 'RamAltman.ps1'
+$text = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'RamAltman.ps1'))
+$marker = "if (`$Lib) { return }"
+if (-not $text.Contains($marker)) { throw 'the -Lib marker was not found in RamAltman.ps1' }
+$inject = @'
+if ($env:RAMALTMAN_SMOKE -eq 'stub') {
+    function Invoke-ApplySet($tweaks) { $i = 0; foreach ($t in $tweaks) { $i++; Say "  smoke stub  $($t.Id)"; [pscustomobject]@{ Id = $t.Id; Error = $(if ($i -eq 2) { 'smoke stub: simulated failure' } elseif ($i -eq 3) { 'blocked: smoke stub, simulated gate' } else { $null }) } } }
+    function Invoke-UndoAll { throw 'smoke stub: undo must not run' }
+    function Remove-BloatApps { throw 'smoke stub: removal must not run' }
+    function Invoke-Tweak { throw 'smoke stub: no writes' }
+} elseif ($env:RAMALTMAN_SMOKE -eq 'roundtrip') {
+    $script:LogPath = $env:RAMALTMAN_SMOKE_LOG
+    function Get-Catalog { New-Reg 'smoke:rt' 'Smoke' 'Low' 'Smoke scratch value' 'HKCU:\Software\RamAltmanSmoke\K' 'V' 1 }
+}
 '@
-$script:WorkerPrelude = $stubs
-. ([scriptblock]::Create($stubs))
+[IO.File]::WriteAllText($copy, $text.Replace($marker, $inject + $marker))
+$env:RAMALTMAN_SMOKE = 'stub'
+. $copy -Lib
+try { Initialize-Environment 6>$null } catch { }
 function Confirm-Action($Message, $Title) { $global:LastConfirm = $Message; $true }
 
 $script:GuiHook = {
@@ -78,7 +90,7 @@ $script:GuiHook = {
                 New-Item -Path 'HKCU:\Software\RamAltmanSmoke\K' -Force | Out-Null
                 Set-ItemProperty -Path 'HKCU:\Software\RamAltmanSmoke\K' -Name V -Value 5 -Type DWord
                 $script:LogPath = $global:RtLog
-                $script:WorkerPrelude = "`$script:LogPath = '$($global:RtLog)'`nfunction Get-Catalog { New-Reg 'smoke:rt' 'Smoke' 'Low' 'Smoke scratch value' 'HKCU:\Software\RamAltmanSmoke\K' 'V' 1 }"
+                $env:RAMALTMAN_SMOKE = 'roundtrip'; $env:RAMALTMAN_SMOKE_LOG = $global:RtLog
                 $tw = New-Reg 'smoke:rt' 'Smoke' 'Low' 'Smoke scratch value' 'HKCU:\Software\RamAltmanSmoke\K' 'V' 1
                 $script:App.Rows = @([pscustomobject]@{ IsSelected = $true; CanSelect = $true; Id = $tw.Id; Desc = $tw.Desc; Loses = ''; Risk = 'Low'; RiskText = 'Low'; Status = 'Ready'; Tweak = $tw })
                 Invoke-GuiApply
@@ -112,6 +124,6 @@ $script:GuiHook = {
     })
     $t.Start()
 }
-Invoke-Gui
+try { Invoke-Gui } finally { $env:RAMALTMAN_SMOKE = $null; $env:RAMALTMAN_SMOKE_LOG = $null; Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host "Screenshots and summary in $OutDir"
 Get-Content (Join-Path $OutDir summary.txt)

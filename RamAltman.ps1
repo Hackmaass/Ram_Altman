@@ -16,10 +16,10 @@
   No network, no telemetry, no downloads. It never kills processes or deletes files.
 #>
 [CmdletBinding()]
-param([switch]$Gui, [switch]$Menu, [switch]$Lib, [switch]$Scan, [switch]$Report, [switch]$Support, [switch]$Apply, [switch]$Undo, [switch]$Selftest, [switch]$Yes, [string[]]$Only)
+param([switch]$Gui, [switch]$Menu, [switch]$Lib, [string]$Worker, [string]$JobDir, [switch]$Scan, [switch]$Report, [switch]$Support, [switch]$Apply, [switch]$Undo, [switch]$Selftest, [switch]$Yes, [string[]]$Only)
 
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Write-Host 'PowerShell is in a restricted language mode (policy/AppLocker). RamAltman cannot run here.' -ForegroundColor Red; exit 2 }
-$script:WantGui = $Gui -or -not ($Menu -or $Lib -or $Scan -or $Report -or $Support -or $Apply -or $Undo -or $Selftest)
+$script:WantGui = $Gui -or -not ($Menu -or $Lib -or $Worker -or $Scan -or $Report -or $Support -or $Apply -or $Undo -or $Selftest)
 # A 32-bit PowerShell on 64-bit Windows would have its HKLM writes silently redirected, and WPF needs an STA thread: rerun natively.
 $need64 = [Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess
 $needSta = $script:WantGui -and [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA'
@@ -699,6 +699,20 @@ function Invoke-Selftest {
     Load-Log; Invoke-Scan 6>$null
     Check ((& $snap) -eq $before) 'catalog state identical before/after scan'
     Check (-not (Test-Path $script:LogPath)) 'scan created no undo log'
+
+    # The fast COM task read must see a change made by the cmdlets at once, or every task tweak would "fail" and roll back.
+    Say "`nSelftest 3b: task state read (COM) follows Disable/Enable immediately" Cyan
+    $probe = 'RamAltmanSelftestProbe'
+    try {
+        Register-ScheduledTask -TaskName $probe -TaskPath '\' -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit') -Trigger (New-ScheduledTaskTrigger -Once -At ((Get-Date).AddYears(1))) -ErrorAction Stop | Out-Null
+        Check (Test-TaskEnabled '\' $probe) 'new task reads enabled'
+        Disable-ScheduledTask -TaskPath '\' -TaskName $probe | Out-Null
+        Check (-not (Test-TaskEnabled '\' $probe)) 'reads disabled right after Disable-ScheduledTask'
+        Enable-ScheduledTask -TaskPath '\' -TaskName $probe | Out-Null
+        Check (Test-TaskEnabled '\' $probe) 'reads enabled right after Enable-ScheduledTask'
+        Check (-not (Test-TaskEnabled '\' 'RamAltmanNoSuchTask')) 'a missing task reads as nothing to do'
+    } catch { Say "  SKIP  could not create a scratch task for this user: $($_.Exception.Message)" Yellow }
+    finally { Unregister-ScheduledTask -TaskName $probe -TaskPath '\' -Confirm:$false -ErrorAction SilentlyContinue }
 
     if ($script:IsAdmin) {
         Say "`nSelftest 4: admin paths on scratch objects (service, scheduled task, HKLM key)" Cyan
@@ -1434,8 +1448,9 @@ function Invoke-Gui {
 
 # Started from RamAltman.cmd, the console behind the window only confuses people (and closing it would kill the window).
 # Hide it while the window is open; a console the user opened themselves (no RAMALTMAN_LAUNCHER) is never touched.
-function Set-OwnConsole([bool]$visible) {
-    if ($env:RAMALTMAN_LAUNCHER -ne '1') { return }
+# -Force: the text-menu fallback must be seen even when this console was started hidden ("Restart as administrator").
+function Set-OwnConsole([bool]$visible, [switch]$Force) {
+    if ($env:RAMALTMAN_LAUNCHER -ne '1' -and -not $Force) { return }
     try {
         if (-not ('RamAltman.Con' -as [type])) {
             Add-Type -Namespace RamAltman -Name Con -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);'
@@ -1543,47 +1558,33 @@ function Update-Strip {
     } catch { }
 }
 
-# Every check and every change runs in a short-lived child powershell.exe (same user, same rights) so the window never
-# freezes (a restore point alone can take 20 s+) and stays small: the Windows modules a check loads (Appx, Defender,
-# firewall, CIM) cost ~150 MB that a RAM tool should not keep. When the job ends the child exits and Windows gets that
-# memory back. The child loads this same file with -Lib and re-checks every gate itself: nothing is trusted from the window.
-# Everything it runs travels on its command line (-EncodedCommand), never through a file another program could swap.
-# Progress lines come back through a log file the window tails; the result comes back as CLIXML.
-# $script:WorkerPrelude is empty in the product; the smoke test uses it to stub out writes or redirect them to scratch state.
-$script:WorkerPrelude = ''
-$script:WorkerScript = @'
-$ErrorActionPreference = 'Stop'
-$a = [Management.Automation.PSSerializer]::Deserialize([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__ARGS__')))
-$global:JobLog = $a.Log
-$res = @{ Ok = $false; Error = 'the worker stopped before it finished' }
-try {
-    . $a.Engine -Lib
-    $script:LogSink = { param($m, $c) [IO.File]::AppendAllText($global:JobLog, "$m".Trim() + "`n") }
-    Set-EngineState $a.Managed $a.Mismatch $a.Build $a.OsName
-    $Payload = $a.Payload
-    . ([scriptblock]::Create($a.Prelude))
-    Load-Log
-    $r = @(. ([scriptblock]::Create($a.Work)))
-    $res = @{ Ok = $true; Result = $r }
-} catch { $res = @{ Ok = $false; Error = $_.Exception.Message } }
-[IO.File]::WriteAllText($a.Out, [Management.Automation.PSSerializer]::Serialize($res, 8))
-'@
-
-function Start-GuiJob($Name, [string]$Work, $Payload, [scriptblock]$OnDone, [switch]$Writes) {
+# Every check and every change runs in a short-lived child process so the window never freezes (a restore point alone
+# can take 20 s+) and stays small: the Windows modules a check loads (Appx, Defender, firewall, CIM) cost ~150 MB that a
+# RAM tool should not keep. When the job ends the child exits and Windows gets that memory back.
+# The child is this same script, plainly: powershell -File RamAltman.ps1 -Worker <Check|Apply|Undo|RemoveApps> -JobDir <dir>.
+# It runs one fixed branch, works out the gates itself (managed PC, other account, admin) and never takes code from the window.
+# The job folder carries only data: ids or app names in, progress lines and a CLIXML result out. When elevated, the folder
+# is created already locked to Administrators and SYSTEM, so a standard-user program cannot swap what the window reads.
+function Start-GuiJob($Name, [string]$Kind, $Payload, [scriptblock]$OnDone, [switch]$Writes) {
     if ($script:App.Job) { Write-GuiLog 'Please wait: RamAltman is still busy.'; return $false }
     $dir = Join-Path ([IO.Path]::GetTempPath()) ('RamAltman-' + [guid]::NewGuid().ToString('N'))
-    [void](New-Item -ItemType Directory -Path $dir -Force)
-    $jobArgs = @{ Engine = $script:EnginePath; Managed = [bool]$script:Managed; Mismatch = [bool]$script:UserMismatch; Build = $script:Build; OsName = $script:OsName
-        Payload = $Payload; Prelude = $script:WorkerPrelude; Work = $Work; Log = (Join-Path $dir 'progress.log'); Out = (Join-Path $dir 'result.xml') }
-    $blob = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Management.Automation.PSSerializer]::Serialize($jobArgs, 4)))
-    $code = $script:WorkerScript.Replace('__ARGS__', $blob)
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = Join-Path $PSHOME 'powershell.exe'
-    $psi.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
-    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-    try { $proc = [System.Diagnostics.Process]::Start($psi) }
-    catch { Write-GuiLog "$Name could not start: $($_.Exception.Message)"; Remove-JobDir $dir; return $false }
-    $script:App.Job = @{ Name = $Name; Proc = $proc; Dir = $dir; Log = $jobArgs.Log; Out = $jobArgs.Out; Pos = 0; Started = Get-Date; OnDone = $OnDone; Writes = [bool]$Writes }
+    try {
+        if ($script:IsAdmin) {
+            $acl = New-Object System.Security.AccessControl.DirectorySecurity
+            $acl.SetAccessRuleProtection($true, $false)
+            foreach ($sid in 'S-1-5-32-544', 'S-1-5-18') {
+                $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier $sid), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+            }
+            [void][IO.Directory]::CreateDirectory($dir, $acl)
+        } else { [void][IO.Directory]::CreateDirectory($dir) }
+        if ($null -ne $Payload) { [IO.File]::WriteAllText((Join-Path $dir 'payload.json'), (ConvertTo-Json -InputObject @($Payload) -Compress)) }
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = Join-Path $PSHOME 'powershell.exe'
+        $psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script:EnginePath`" -Worker $Kind -JobDir `"$dir`""
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+        $proc = [System.Diagnostics.Process]::Start($psi)
+    } catch { Write-GuiLog "$Name could not start: $($_.Exception.Message)"; Remove-JobDir $dir; return $false }
+    $script:App.Job = @{ Name = $Name; Proc = $proc; Dir = $dir; Log = (Join-Path $dir 'progress.log'); Out = (Join-Path $dir 'result.xml'); Pos = 0; Started = Get-Date; OnDone = $OnDone; Writes = [bool]$Writes }
     Set-Busy $true
     if (-not $script:JobTimer) {
         $script:JobTimer = New-Object System.Windows.Threading.DispatcherTimer
@@ -1652,7 +1653,7 @@ function Set-Busy($busy) {
 
 function Start-GuiScan {
     $u = $script:Ui
-    $ok = Start-GuiJob 'Check' 'Get-ScanData' $null {
+    $ok = Start-GuiJob 'Check' 'Check' $null {
         param($out, $err, $secs)
         $script:Ui.Scanning.Visibility = 'Collapsed'
         if ($out) { Write-GuiLog ("Check finished in {0:N1}s. Nothing was changed." -f $secs); Show-ScanData $out }
@@ -1785,7 +1786,7 @@ function Invoke-GuiApply {
     if (-not (Confirm-Action "Apply $(Format-Count $sel.Count 'change')?`n`n$lines`n`nEach one is recorded first, so Undo can restore it exactly.")) { return }
     $script:App.Applying = $sel
     # Only ids cross over: the worker rebuilds each change from its own catalog and re-checks the gates against the real state.
-    $ok = Start-GuiJob 'Apply' '$ids = @($Payload); Invoke-ApplySet @(Get-Catalog | Where-Object { $ids -contains $_.Id })' @($sel | ForEach-Object Id) {
+    $ok = Start-GuiJob 'Apply' 'Apply' @($sel | ForEach-Object Id) {
         param($out, $err, $secs)
         Show-ApplyResults $script:App.Applying $out $err
     } -Writes
@@ -1824,7 +1825,7 @@ function Invoke-GuiUndo {
     if (-not $n) { Write-GuiLog 'Nothing to undo.'; return }
     if (-not (Confirm-Action "Undo all $(Format-Count $n 'change') RamAltman made?`n`nEach setting goes back exactly as it was before. Removed apps are not affected.")) { return }
     $script:App.UndoCount = $n
-    $ok = Start-GuiJob 'Undo' 'Invoke-UndoAll' $null {
+    $ok = Start-GuiJob 'Undo' 'Undo' $null {
         param($out, $err, $secs)
         $n = $script:App.UndoCount
         if ($err) { } elseif ($out) { Write-GuiLog "$(Format-Count $out 'change') could not be undone; they stay in the history." }
@@ -1853,7 +1854,7 @@ function Invoke-GuiRemoveApps {
     $list = ($sel | ForEach-Object { " - $($_.Friendly)" }) -join "`n"
     if (-not (Confirm-Action "Remove $(Format-Count $sel.Count 'app') for your account?`n`n$list`n`nUndo cannot bring these back. You can reinstall them from the Microsoft Store." 'Remove apps')) { return }
     # Remove-BloatApps itself refuses anything that is not on the built-in list.
-    $ok = Start-GuiJob 'Remove apps' 'if ($script:Managed -or $script:UserMismatch) { throw "app removal is blocked on this PC" }; @(Remove-BloatApps @($Payload))' @($sel | ForEach-Object Name) {
+    $ok = Start-GuiJob 'Remove apps' 'RemoveApps' @($sel | ForEach-Object Name) {
         param($out, $err, $secs)
         foreach ($r in @($out)) { if ($r) { Write-GuiLog $(if ($r.Ok) { "Removed $($r.Name)." } else { "Could not remove $($r.Name): $($r.Error)" }) } }
         Start-GuiScan
@@ -1876,6 +1877,28 @@ function Restart-GuiAsAdmin {
     } catch { Write-GuiLog 'Staying as a standard user (administrator rights were not granted).' }
 }
 
+# The child side of Start-GuiJob. One fixed branch per job kind; the only input is data (ids or app names).
+function Invoke-Worker($kind, $dir) {
+    $script:JobLog = Join-Path $dir 'progress.log'
+    $script:LogSink = { param($m, $c) [IO.File]::AppendAllText($script:JobLog, "$m".Trim() + "`n") }
+    $res = @{ Ok = $false; Error = 'the worker stopped before it finished' }
+    try {
+        try { Initialize-Environment } catch { $script:Managed = $true }   # same fail-safe as the normal start: unsure means report-only
+        Load-Log
+        $pf = Join-Path $dir 'payload.json'
+        $payload = if (Test-Path -LiteralPath $pf) { @([IO.File]::ReadAllText($pf) | ConvertFrom-Json) } else { @() }
+        $r = switch ($kind) {
+            'Check' { Get-ScanData }
+            'Apply' { Invoke-ApplySet @(Get-Catalog | Where-Object { $payload -contains $_.Id }) }
+            'Undo' { Invoke-UndoAll }
+            'RemoveApps' { if ($script:Managed -or $script:UserMismatch) { throw 'app removal is blocked on this PC' }; Remove-BloatApps $payload }
+            default { throw "unknown job '$kind'" }
+        }
+        $res = @{ Ok = $true; Result = @($r) }
+    } catch { $res = @{ Ok = $false; Error = $_.Exception.Message } }
+    [IO.File]::WriteAllText((Join-Path $dir 'result.xml'), [Management.Automation.PSSerializer]::Serialize($res, 8))
+}
+
 function Initialize-Environment {
     if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Say 'PowerShell is in a restricted language mode (policy/AppLocker). RamAltman cannot run here.' Red; exit 2 }
     $os = Get-CimInstance Win32_OperatingSystem
@@ -1889,12 +1912,14 @@ function Initialize-Environment {
     # After "over the shoulder" elevation the process runs as the admin: HKCU, LOCALAPPDATA and the app list would be the admin's, not the user's.
     if ($script:IsAdmin -and $cs.UserName -and ($cs.UserName -ne [Security.Principal.WindowsIdentity]::GetCurrent().Name)) { $script:UserMismatch = $true }
 }
-if ($Lib) { return }   # loaded as a library (GUI scan worker, smoke test): define everything, run nothing
+if ($Lib) { return }   # loaded as a library (smoke test, tools): define everything, run nothing
+if ($Worker) { Invoke-Worker $Worker $JobDir; exit }   # child of the window; the window holds the lock
 if (-not $Selftest) { try { Initialize-Environment } catch { Say "Could not fully check this PC ($($_.Exception.Message)); continuing read-only." Yellow; $script:Managed = $true } }
 if ($Apply -or $Undo -or (-not ($Scan -or $Report -or $Support -or $Selftest))) {
-    $script:Mutex = New-Object System.Threading.Mutex($false, 'Local\RamAltmanLock')
+    # An elevated RamAltman's lock can refuse a standard-user process even the right to open it: that also means 'already open'.
+    try { $script:Mutex = New-Object System.Threading.Mutex($false, 'Local\RamAltmanLock') } catch { $script:Mutex = $null }
     # Wait briefly: "Restart as administrator" starts the new window just before the old one closes.
-    $got = $false; try { $got = $script:Mutex.WaitOne(5000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+    $got = $false; if ($script:Mutex) { try { $got = $script:Mutex.WaitOne(5000) } catch [System.Threading.AbandonedMutexException] { $got = $true } }
     if (-not $got) {
         # A second double-click should bring the open window forward, not print to a console that is about to close.
         if ($script:WantGui) {
@@ -1914,5 +1939,5 @@ elseif ($Scan) { Load-Log; Invoke-Scan }
 elseif ($Menu) { Load-Log; Invoke-Menu }
 else {
     Load-Log
-    try { Invoke-Gui } catch { Set-OwnConsole $true; Say "The window could not open ($($_.Exception.Message)). Opening the text menu instead." Yellow; Invoke-Menu }
+    try { Invoke-Gui } catch { Set-OwnConsole $true -Force; Say "The window could not open ($($_.Exception.Message)). Opening the text menu instead." Yellow; Invoke-Menu }
 }
