@@ -103,7 +103,7 @@ Reboot after applying, then run `-Scan` again. RamAltman prints a before-and-aft
 ## FAQ
 
 **Is it safe?**
-It is read-only unless you choose `-Apply`, it asks before each category, it only uses settings Windows itself exposes, and every change is logged and reversible with `-Undo`. You can read the whole script before running it.
+Checking changes nothing. Only the changes you tick and confirm are made, they use settings Windows itself exposes, and every one is recorded so **Undo all changes** (under Advanced) or `RamAltman.cmd -Undo` puts it back. You can read the whole script before running it.
 
 **Does it send any data?**
 No. It makes no network connections and has no telemetry. Logs stay on your PC.
@@ -111,8 +111,11 @@ No. It makes no network connections and has no telemetry. Logs stay on your PC.
 **Why is there no "free up RAM" button?**
 Because it does not help. Free RAM that Windows is not using for cache is wasted. Forcing it free makes the next few minutes slower, not faster. If your RAM really is under pressure, the fix is fewer things running, which is what RamAltman helps with.
 
+**Why does the window itself use 200 MB or more?**
+That is the cost of the Windows display framework that draws it. Every check runs in a separate short-lived process, so the heavy Windows modules a check loads are handed back as soon as it finishes. Close RamAltman when you are done; it does not need to stay open.
+
 **Something broke after applying. What now?**
-Run `RamAltman.cmd -Undo`, then reboot. If you still have a problem, use the System Restore point if one was created, and please report what happened along with the output of `-Scan`.
+Open RamAltman, go to Advanced and choose **Undo all changes** (or run `RamAltman.cmd -Undo`), then restart the PC. If you still have a problem, use the System Restore point if one was created, and please report what happened along with the output of `-Scan`.
 
 ## For developers
 
