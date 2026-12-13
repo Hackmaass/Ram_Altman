@@ -1123,7 +1123,7 @@ $script:Xaml = @'
                     <DataGrid.RowStyle>
                         <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding CanSelect}" Value="False"><Setter Property="Opacity" Value="0.55"/></DataTrigger>
+                                <DataTrigger Binding="{Binding CanSelect}" Value="False"><Setter Property="Opacity" Value="0.8"/></DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </DataGrid.RowStyle>

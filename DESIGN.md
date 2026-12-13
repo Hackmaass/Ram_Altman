@@ -295,7 +295,7 @@ Three 14px-radius chips, 4 x 12px padding, 12px SemiBold, joined by small dim ch
 Panel fill, 6px radius, 11 x 16px padding. Label over value (11px dim over 16px Bold) for usable, in use and available; an 8px commit bar (violet, amber at 85% and above) under a caption with the percentage; health word right-aligned. Refreshes every 2 s.
 
 ### Data grids
-Surface fill, 1px border, horizontal #26262B rules only, alternating #1A1A1E rows, #202026 header with dim SemiBold text, 34px rows, no cell focus box. Row hover #24242B, selected #2A2550. Rows that cannot be selected drop to 0.55 opacity but stay visible with their blocked reason in Status. Empty states are a centered dim sentence over the grid.
+Surface fill, 1px border, horizontal #26262B rules only, alternating #1A1A1E rows, #202026 header with dim SemiBold text, 34px rows, no cell focus box. Row hover #24242B, selected #2A2550. Rows that cannot be selected drop to 0.8 opacity but stay visible with their blocked reason in Status. Empty states are a centered dim sentence over the grid.
 
 ### Risk pill
 9px radius, 2 x 8px padding, 11px SemiBold. Low: teal border, #12302D fill, #5EE0D3 text. Medium: amber border, #33290E fill, #FFD166 text.
@@ -318,7 +318,7 @@ A 68px console (#0D0D0F, teal-gray Consolas 11px) with time-stamped lines and a 
 - **Do** lead every step page with one sentence (24px SemiBold) and one dim reason line before any grid or control.
 - **Do** keep teal (#2EC4B6), amber (#FFB703) and red (#E63946) for healthy, attention and destructive meanings only.
 - **Do** give each step page exactly one violet-fill (#5B4BD6) primary button, bottom right, with the count in its label.
-- **Do** show what each change costs in a dim "What you lose" column, and keep blocked rows visible at 0.55 opacity with their reason.
+- **Do** show what each change costs in a dim "What you lose" column, and keep blocked rows visible at 0.8 opacity with their reason (0.8 keeps the dim column at 4.8:1; 0.55 fell to 3:1).
 - **Do** keep step motion to 180 ms ease-out, and skip all motion when Windows animations are off.
 - **Do** separate surfaces with tonal steps and a 1px #333338 border.
 
