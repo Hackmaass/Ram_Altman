@@ -90,7 +90,7 @@ function Get-Loses($t) {
     if ($t.Id -like 'startup:*') { return 'It will not start by itself: launch it when you need it (background sync/server/updater features wait until then).' }
     $base = if ($script:Loses.ContainsKey($t.Id)) { $script:Loses[$t.Id] } else { 'Nothing else you will notice.' }
     # Policy keys make Windows Settings / Edge show "managed by your organization". Harmless, but it looks alarming, so say so.
-    if ($t.Kind -eq 'Reg' -and $t.Path -like '*\Policies\*') { $base += " Windows/Edge may show 'managed by your organization'; -Undo removes it." }
+    if ($t.Kind -eq 'Reg' -and $t.Path -like '*\Policies\*') { $base += " Settings or Edge may then say 'managed by your organization'; that goes away when you undo this." }
     $base
 }
 
@@ -326,39 +326,39 @@ function Get-Catalog {
             $c += New-Reg ("startup:" + $i.Name) 'Startup' $i.Risk "Stop '$($i.Display)' starting with Windows (open it yourself when needed)" $i.App $i.Name ([byte[]](3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) 'Binary' 'StartupOff'
         }
     }
-    $c += New-Svc 'svc:DiagTrack' 'Connected User Experiences and Telemetry service: start on demand' 'DiagTrack'
-    $c += New-Svc 'svc:dmwappushservice' 'WAP push message routing (telemetry helper): start on demand' 'dmwappushservice'
-    $c += New-Svc 'svc:MapsBroker' 'Downloaded Maps Manager: start on demand' 'MapsBroker'
-    $c += New-Task 'task:appraiser' 'Compatibility Appraiser telemetry task' '\Microsoft\Windows\Application Experience\' 'Microsoft Compatibility Appraiser'
-    $c += New-Task 'task:pdu' 'ProgramDataUpdater telemetry task' '\Microsoft\Windows\Application Experience\' 'ProgramDataUpdater'
-    $c += New-Task 'task:ceip' 'Customer Experience Improvement Program consolidator' '\Microsoft\Windows\Customer Experience Improvement Program\' 'Consolidator'
-    $c += New-Task 'task:usbceip' 'CEIP USB data collection' '\Microsoft\Windows\Customer Experience Improvement Program\' 'UsbCeip'
-    $c += New-Reg 'bg:gamedvr' 'Background' 'Low' 'Turn off Game DVR background recording' 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0
-    $c += New-Reg 'bg:appcapture' 'Background' 'Low' 'Turn off Game Bar app capture' "$cv\GameDVR" 'AppCaptureEnabled' 0
+    $c += New-Svc 'svc:DiagTrack' 'Windows usage-data service (telemetry): start only when needed' 'DiagTrack'
+    $c += New-Svc 'svc:dmwappushservice' 'Telemetry helper service: start only when needed' 'dmwappushservice'
+    $c += New-Svc 'svc:MapsBroker' 'Offline Maps updater: start only when needed' 'MapsBroker'
+    $c += New-Task 'task:appraiser' 'Scheduled app-compatibility data collection (telemetry)' '\Microsoft\Windows\Application Experience\' 'Microsoft Compatibility Appraiser'
+    $c += New-Task 'task:pdu' 'Scheduled program-usage data collection (telemetry)' '\Microsoft\Windows\Application Experience\' 'ProgramDataUpdater'
+    $c += New-Task 'task:ceip' 'Scheduled usage-data upload (Customer Experience Program)' '\Microsoft\Windows\Customer Experience Improvement Program\' 'Consolidator'
+    $c += New-Task 'task:usbceip' 'Scheduled USB-device usage data collection' '\Microsoft\Windows\Customer Experience Improvement Program\' 'UsbCeip'
+    $c += New-Reg 'bg:gamedvr' 'Background' 'Low' 'Turn off background game recording (Game DVR)' 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0
+    $c += New-Reg 'bg:appcapture' 'Background' 'Low' 'Turn off Game Bar screen capture' "$cv\GameDVR" 'AppCaptureEnabled' 0
     $c += New-Reg 'bg:apps' 'Background' 'Med' 'Stop Store apps running in the background' "$cv\BackgroundAccessApplications" 'GlobalUserDisabled' 1
-    $c += New-Reg 'bg:widgets' 'Background' 'Low' 'Hide the Widgets button (stops the widgets process; some Windows builds block this)' "$cv\Explorer\Advanced" 'TaskbarDa' 0
-    $c += New-Reg 'bg:suggest1' 'Background' 'Low' 'No Start menu app suggestions/ads' "$cv\ContentDeliveryManager" 'SystemPaneSuggestionsEnabled' 0
-    $c += New-Reg 'bg:suggest2' 'Background' 'Low' 'No promoted tips in Settings/lock screen' "$cv\ContentDeliveryManager" 'SubscribedContent-338388Enabled' 0
-    $c += New-Reg 'bg:do-p2p' 'Background' 'Low' 'Windows Update downloads from Microsoft only, not other PCs (no upload bandwidth/RAM use)' 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' 'DODownloadMode' 0
-    $c += New-Reg 'bg:adid' 'Background' 'Low' 'Advertising ID off (stops cross-app ad profiling)' "$cv\AdvertisingInfo" 'Enabled' 0
-    $c += New-Reg 'bg:tailored' 'Background' 'Low' 'No tailored tips/ads built from diagnostic data' "$cv\Privacy" 'TailoredExperiencesWithDiagnosticDataEnabled' 0
+    $c += New-Reg 'bg:widgets' 'Background' 'Low' 'Hide the Widgets button and stop its background process (some Windows builds block this)' "$cv\Explorer\Advanced" 'TaskbarDa' 0
+    $c += New-Reg 'bg:suggest1' 'Background' 'Low' 'No app suggestions or ads in the Start menu' "$cv\ContentDeliveryManager" 'SystemPaneSuggestionsEnabled' 0
+    $c += New-Reg 'bg:suggest2' 'Background' 'Low' 'No promoted tips on the lock screen and in Settings' "$cv\ContentDeliveryManager" 'SubscribedContent-338388Enabled' 0
+    $c += New-Reg 'bg:do-p2p' 'Background' 'Low' 'Get Windows updates from Microsoft only, not by sharing with other PCs' 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' 'DODownloadMode' 0
+    $c += New-Reg 'bg:adid' 'Background' 'Low' 'Turn off the advertising ID apps use to profile you' "$cv\AdvertisingInfo" 'Enabled' 0
+    $c += New-Reg 'bg:tailored' 'Background' 'Low' 'No tips or ads based on your diagnostic data' "$cv\Privacy" 'TailoredExperiencesWithDiagnosticDataEnabled' 0
     $c += New-Reg 'bg:siuf' 'Background' 'Low' 'No Windows feedback pop-ups' 'HKCU:\Software\Microsoft\Siuf\Rules' 'NumberOfSIUFInPeriod' 0
-    $c += New-Reg 'bg:bingsearch' 'Background' 'Low' 'Start menu search stays on this PC (no Bing web results)' 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' 'DisableSearchBoxSuggestions' 1
-    $c += New-Reg 'bg:silentapps' 'Background' 'Low' 'Stop Windows silently installing promoted apps' "$cv\ContentDeliveryManager" 'SilentInstalledAppsEnabled' 0
-    $c += New-Reg 'bg:preinstall' 'Background' 'Low' 'Stop OEM/preinstalled app re-installs' "$cv\ContentDeliveryManager" 'PreInstalledAppsEnabled' 0
-    $c += New-Reg 'bg:softland' 'Background' 'Low' 'No "get the most out of Windows" nags' "$cv\ContentDeliveryManager" 'SoftLandingEnabled' 0
+    $c += New-Reg 'bg:bingsearch' 'Background' 'Low' 'Start menu search looks on this PC only (no Bing web results)' 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' 'DisableSearchBoxSuggestions' 1
+    $c += New-Reg 'bg:silentapps' 'Background' 'Low' 'Stop Windows installing promoted apps without asking' "$cv\ContentDeliveryManager" 'SilentInstalledAppsEnabled' 0
+    $c += New-Reg 'bg:preinstall' 'Background' 'Low' 'Stop removed preinstalled apps from coming back' "$cv\ContentDeliveryManager" 'PreInstalledAppsEnabled' 0
+    $c += New-Reg 'bg:softland' 'Background' 'Low' 'No "get the most out of Windows" reminders' "$cv\ContentDeliveryManager" 'SoftLandingEnabled' 0
     $c += New-Reg 'bg:suggest3' 'Background' 'Low' 'No suggested content in Settings' "$cv\ContentDeliveryManager" 'SubscribedContent-338389Enabled' 0
     $c += New-Reg 'bg:chat' 'Background' 'Low' 'Hide the Chat/Teams taskbar button (some Windows builds block this)' "$cv\Explorer\Advanced" 'TaskbarMn' 0
-    $c += New-Reg 'bg:activity' 'Background' 'Low' 'Turn off Activity History / Timeline collection' 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' 'EnableActivityFeed' 0
-    $c += New-Reg 'priv:telemetry' 'Telemetry' 'Med' 'Diagnostic data to the minimum your edition allows (Home floors this at Required; conflicts with Windows Insider)' 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' 'AllowTelemetry' 0
-    $c += New-Reg 'ui:transparency' 'Visual' 'Med' 'Turn off transparency effects (lighter on GPU and memory; changes the look)' "$cv\Themes\Personalize" 'EnableTransparency' 0
-    $c += New-Svc 'svc:WerSvc' 'Windows Error Reporting service: start on demand' 'WerSvc'
-    $c += New-Task 'task:wer' 'Windows Error Reporting upload queue' '\Microsoft\Windows\Windows Error Reporting\' 'QueueReporting'
-    $c += New-Task 'task:siuf1' 'Feedback client task' '\Microsoft\Windows\Feedback\Siuf\' 'DmClient'
-    $c += New-Task 'task:siuf2' 'Feedback client download task' '\Microsoft\Windows\Feedback\Siuf\' 'DmClientOnScenarioDownload'
-    $c += New-Task 'task:startupapp' 'Startup app telemetry scan' '\Microsoft\Windows\Application Experience\' 'StartupAppTask'
-    $c += New-Reg 'edge:startboost' 'Browser' 'Med' "Edge startup boost off (Edge will show 'managed by your organization')" 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'StartupBoostEnabled' 0
-    $c += New-Reg 'edge:bgmode' 'Browser' 'Med' "Edge stops running after you close it (Edge will show 'managed by your organization')" 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'BackgroundModeEnabled' 0
+    $c += New-Reg 'bg:activity' 'Background' 'Low' 'Turn off Activity History' 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' 'EnableActivityFeed' 0
+    $c += New-Reg 'priv:telemetry' 'Telemetry' 'Med' 'Send Microsoft the least diagnostic data your Windows edition allows' 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' 'AllowTelemetry' 0
+    $c += New-Reg 'ui:transparency' 'Visual' 'Med' 'Turn off transparency effects (less work for the graphics chip; looks flatter)' "$cv\Themes\Personalize" 'EnableTransparency' 0
+    $c += New-Svc 'svc:WerSvc' 'Crash-report service: start only when needed' 'WerSvc'
+    $c += New-Task 'task:wer' 'Scheduled crash-report upload' '\Microsoft\Windows\Windows Error Reporting\' 'QueueReporting'
+    $c += New-Task 'task:siuf1' 'Scheduled feedback requests' '\Microsoft\Windows\Feedback\Siuf\' 'DmClient'
+    $c += New-Task 'task:siuf2' 'Scheduled feedback survey downloads' '\Microsoft\Windows\Feedback\Siuf\' 'DmClientOnScenarioDownload'
+    $c += New-Task 'task:startupapp' 'Scheduled startup-app data scan (telemetry)' '\Microsoft\Windows\Application Experience\' 'StartupAppTask'
+    $c += New-Reg 'edge:startboost' 'Browser' 'Med' "Stop Edge preloading itself when you sign in (startup boost)" 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'StartupBoostEnabled' 0
+    $c += New-Reg 'edge:bgmode' 'Browser' 'Med' "Stop Edge running in the background after you close it" 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' 'BackgroundModeEnabled' 0
     $min = @{ 'bg:widgets' = 22000; 'bg:chat' = 22000 }   # Windows 11-only settings
     if (Get-RegVal 'HKLM:\SOFTWARE\Microsoft\WindowsSelfHost\Applicability' 'BranchName') { $c = @($c | Where-Object { $_.Id -ne 'priv:telemetry' }) }   # Insider builds require Optional diagnostic data
     # same startup name can appear in two sources
