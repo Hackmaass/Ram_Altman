@@ -1435,6 +1435,23 @@ function Write-GuiLog($m) {
 
 function Set-Brush($el, $prop, $hex) { $el.$prop = $script:BrushConv.ConvertFromString($hex) }
 
+function Test-Motion { [bool][System.Windows.SystemParameters]::ClientAreaAnimation }
+
+function New-EaseOut { $e = New-Object System.Windows.Media.Animation.ExponentialEase; $e.EasingMode = 'EaseOut'; $e.Exponent = 5; $e }
+
+function Show-FadeIn($el, $ms) {
+    if (-not (Test-Motion)) { return }
+    $f = New-Object System.Windows.Media.Animation.DoubleAnimation(0, 1, [TimeSpan]::FromMilliseconds($ms)); $f.EasingFunction = New-EaseOut
+    $el.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $f)
+}
+
+# The live bar glides to each new reading instead of jumping (starts from wherever it is, so rapid updates stay smooth).
+function Move-Bar($bar, $to) {
+    if (-not (Test-Motion)) { $bar.BeginAnimation([System.Windows.Controls.Primitives.RangeBase]::ValueProperty, $null); $bar.Value = $to; return }
+    $a = New-Object System.Windows.Media.Animation.DoubleAnimation($to, [System.Windows.Duration][TimeSpan]::FromMilliseconds(450)); $a.EasingFunction = New-EaseOut
+    $bar.BeginAnimation([System.Windows.Controls.Primitives.RangeBase]::ValueProperty, $a)
+}
+
 function Set-Step($name, [switch]$NoAnim) {
     $u = $script:Ui; $script:App.Step = $name
     $pages = @{ Check = $u.PageCheck; Review = $u.PageReview; Done = $u.PageDone; Advanced = $u.PageAdvanced }
@@ -1495,7 +1512,7 @@ function Update-Strip {
         $u.TxtRamTotal.Text = Format-GB $total; $u.TxtRamUsed.Text = Format-GB ($total - $avail); $u.TxtRamFree.Text = Format-GB $avail
         $u.TxtCommit.Text = "Committed memory  {0:N1} of {1:N1} GB" -f $commit, $limit
         $u.TxtCommitPct.Text = '{0:N0}%' -f $pct
-        $u.BarCommit.Value = $pct
+        Move-Bar $u.BarCommit $pct
         Set-Brush $u.BarCommit 'Foreground' $(if ($pct -ge 85) { '#FFB703' } else { '#8B7CF6' })
         if ($script:App.Data) {
             $bad = ($pct -ge 85) -or ($script:App.Data.Pressure)
@@ -1569,6 +1586,8 @@ function Start-GuiScan {
 
 function Show-ScanData($d) {
     $u = $script:Ui; $script:App.Data = $d; $m = $d.M
+    # The result arriving is the one moment worth marking: verdict and findings fade up together (200 ms).
+    foreach ($el in @($u.TxtVerdict, $u.TxtVerdictSub, $u.ListFindings, $u.GridApps)) { Show-FadeIn $el 200 }
     # Verdict: one sentence and the reason, never a score.
     if (-not $m) { $u.TxtVerdict.Text = 'Memory could not be read on this PC.'; $u.TxtVerdictSub.Text = 'Windows did not answer the memory query. The rest of the check still ran.' }
     elseif ($d.Pressure) {
