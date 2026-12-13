@@ -412,7 +412,7 @@ function Get-ScanData {
     foreach ($b in $browsers) { $acts += Act 'info' "Turn on Memory Saver in $($b.App)" ("It holds {0:N1} GB across {1} processes. RamAltman does not change browser settings." -f ($b.MB / 1024), $b.Procs) }
     if ($pendStartup.Count) { $acts += Act 'info' "$(Format-Count $pendStartup.Count 'startup app') can wait" ("They hold about $startMB MB right now and slow down sign-in. You can still open them yourself." + $(if ($lockedStartup) { " $lockedStartup more need administrator rights." } else { '' })) }
     if ($pendLow.Count) { $acts += Act 'info' "$(Format-Count $pendLow.Count 'background feature') can be turned off" 'Telemetry, ads and background tasks. Small RAM effect, less background activity. All reversible.' }
-    if ($bl.Count) { $acts += Act 'info' "$(Format-Count $bl.Count 'preinstalled app') you may not use" 'Remove them from Advanced options. Not covered by Undo; reinstall from the Microsoft Store.' }
+    if ($bl.Count -and -not ($script:Managed -or $script:UserMismatch)) { $acts += Act 'info' "$(Format-Count $bl.Count 'preinstalled app') you may not use" 'Remove them from Advanced options. Not covered by Undo; reinstall from the Microsoft Store.' }
 
     $notes = @()
     if ($m -and $m.InstalledGB) {
@@ -1364,7 +1364,8 @@ function Invoke-Gui {
     # Errors inside a click handler must never kill the window.
     $w.Dispatcher.add_UnhandledException({ param($s, $e) Write-GuiLog "Error: $($e.Exception.Message)"; $e.Handled = $true })
 
-    $u.BtnReview.add_Click({ Set-Step 'Review' })
+    # With nothing to review the primary becomes 'Check again', so the main button is never a dead end.
+    $u.BtnReview.add_Click({ if (@($script:App.Rows | Where-Object CanSelect).Count) { Set-Step 'Review' } else { Start-GuiScan } })
     $u.BtnBack.add_Click({ Set-Step 'Check' })
     $u.BtnAdvanced.add_Click({ Show-History; Set-Step 'Advanced' })
     $u.BtnAdvBack.add_Click({ Set-Step 'Check' })
@@ -1597,10 +1598,14 @@ function Show-ScanData($d) {
         Sort-Object @{ e = { -not $_.CanSelect } }, @{ e = { $_.Risk -ne 'Low' } })
     $u.GridChanges.ItemsSource = $script:App.Rows
     $ready = @($script:App.Rows | Where-Object CanSelect).Count
-    $u.BtnReview.IsEnabled = ($ready -gt 0)
-    $u.BtnReview.Content = if ($ready) { 'Review ' + (Format-Count $ready 'change') } else { 'Nothing to change' }
+    $u.BtnReview.IsEnabled = $true
+    $u.BtnReview.Content = if ($ready) { 'Review ' + (Format-Count $ready 'change') } else { 'Check again' }
     $locked = $script:App.Rows.Count - $ready
-    $u.TxtCheckNote.Text = if ($locked) { "$locked more need administrator rights or are blocked on this PC." } else { '' }
+    $u.TxtCheckNote.Text = if ($script:Managed -and $locked) { 'RamAltman changes nothing on a managed PC. This check is for information only.' }
+        elseif ($script:UserMismatch -and $locked) { "Blocked here: $(Format-Count $locked 'change') would land on another account. See the note above." }
+        elseif ($locked -and -not $script:IsAdmin) { "$locked more need administrator rights. Use 'Restart as administrator' above." }
+        elseif ($locked) { "$locked more are not available on this PC (see Status in Review)." }
+        elseif (-not $ready) { 'Nothing needs changing. Check again whenever the PC feels slow.' } else { '' }
     Update-Selected
 
     # Advanced tabs

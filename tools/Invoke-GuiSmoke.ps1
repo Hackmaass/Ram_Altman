@@ -58,6 +58,18 @@ $script:GuiHook = {
             { & $global:Shot '7_adv_history'; Set-Step 'Check' -NoAnim; $global:SmokeWin.Width = 920; $global:SmokeWin.Height = 640 },
             { & $global:Shot '8_check_min'; Set-Step 'Review' -NoAnim },
             { & $global:Shot '9_review_min' },
+            # Other users' states, rendered from a modified copy of this PC's real scan (display only, nothing runs).
+            { $global:RealData = $script:App.Data; Set-Step 'Check' -NoAnim; $global:SmokeWin.Width = 1100; $global:SmokeWin.Height = 760
+              $d = $global:RealData.PSObject.Copy(); $m = $d.M.PSObject.Copy(); $m.AvailGB = 0.6; $m.CommitGB = 0.93 * $m.CommitLimitGB; $d.M = $m
+              $d.Pressure = $true; $d.CommitPct = 93; $d.AvailPct = 3
+              $d.Acts = @([pscustomobject]@{ Tone = 'warn'; Title = "Close or restart $($d.Top.App)"; Detail = ("It holds {0:N1} GB. One big app matters more than any tweak." -f ($d.Top.MB / 1024)) }) + @($d.Acts)
+              Show-ScanData $d },
+            { & $global:Shot 'state_pressure' },
+            { $d = $global:RealData.PSObject.Copy(); $d.Pend = @(); $d.Acts = @(); $d.Bloat = @(); $d.Notes = @([pscustomobject]@{ Tone = 'ok'; Text = 'No problems found in the memory numbers.' }); Show-ScanData $d },
+            { & $global:Shot 'state_lean'; "LEAN: button=[$($u.BtnReview.Content)] enabled=$($u.BtnReview.IsEnabled) findings=$($u.ListFindings.Children.Count)" | Out-File (Join-Path $OutDir summary.txt) -Append },
+            { $script:Managed = $true; Update-Banner; Show-ScanData $global:RealData },
+            { & $global:Shot 'state_managed'; "MANAGED: ready rows=$(@($script:App.Rows | Where-Object CanSelect).Count) button=[$($u.BtnReview.Content)]" | Out-File (Join-Path $OutDir summary.txt) -Append
+              $script:Managed = $false; Update-Banner; Show-ScanData $global:RealData },
             # Real round trip through the window's worker path, on a scratch HKCU value and a temporary undo log only.
             {
                 $global:RtDir = Join-Path ([IO.Path]::GetTempPath()) ('ramaltman_rt_' + [guid]::NewGuid().ToString('N'))
