@@ -509,7 +509,7 @@ function Invoke-Scan {
     }
 
     Say "`n== TOP RAM USERS (grouped by app) ==" Cyan
-    $d.Groups | Select-Object -First 8 | ForEach-Object { Say ("  {0,-24} {1,3} procs  {2,6} MB" -f $_.App, $_.Procs, $_.MB) }
+    $d.Groups | Select-Object -First 8 | ForEach-Object { Say ("  {0,-30} {1,3} procs  {2,6} MB" -f $(if ($_.App.Length -gt 30) { $_.App.Substring(0, 29) + '~' } else { $_.App }), $_.Procs, $_.MB) }
 
     Say "`n== STARTUP ITEMS ==" Cyan
     foreach ($i in $d.Items | Sort-Object Enabled -Descending) {
