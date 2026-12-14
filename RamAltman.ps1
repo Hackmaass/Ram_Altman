@@ -436,7 +436,7 @@ function Get-ScanData {
         # Pages Input/sec alone is noisy (every app/game launch spikes it), so it only counts together with low available RAM.
         $pressure = ($commitPct -ge 85) -or (($availPct -lt 10) -and ($m.PagesIn -gt 100))
     }
-    $top = $groups | Select-Object -First 1
+    $top = $groups | Where-Object { -not $sysNames.ContainsKey($_.Name) } | Select-Object -First 1   # never tell anyone to close Windows itself
     $pendStartup = @($pend | Where-Object { $_.Id -like 'startup:*' -and -not (Get-Block $_) })
     $lockedStartup = @($pend | Where-Object { $_.Id -like 'startup:*' -and (Get-Block $_) }).Count
     $startMB = 0
@@ -1581,7 +1581,7 @@ function Update-Strip {
 # Every check and every change runs in a short-lived child process so the window never freezes (a restore point alone
 # can take 20 s+) and stays small: the Windows modules a check loads (Appx, Defender, firewall, CIM) cost ~150 MB that a
 # RAM tool should not keep. When the job ends the child exits and Windows gets that memory back.
-# The child is this same script, plainly: powershell -File RamAltman.ps1 -Worker <Check|Apply|Undo|RemoveApps> -JobDir <dir>.
+# The child is this same script, plainly: powershell -File RamAltman.ps1 -Worker <Check|Apply|Undo|RemoveApps|Report|Support> -JobDir <dir>.
 # It runs one fixed branch, works out the gates itself (managed PC, other account, admin) and never takes code from the window.
 # The job folder carries only data: ids or app names in, progress lines and a CLIXML result out. When elevated, the folder
 # is created already locked to Administrators and SYSTEM, so a standard-user program cannot swap what the window reads.
@@ -1847,7 +1847,7 @@ function Show-ApplyResults($sel, $out, $err) {
     if ($bad) { $u.Taskbar.ProgressValue = 1; $u.Taskbar.ProgressState = 'Error' }
     $restart = @($rows | Where-Object { $_.Changed -and $_.Id -match '^(startup|svc):' }).Count
     $u.TxtDoneSub.Text = if (-not $ok) { 'Nothing was changed, so there is nothing to restart or undo.' }
-        else { $(if ($restart) { 'Restart your PC to finish: startup and service changes apply from the next sign-in. ' } else { 'These take effect now. ' }) + 'You can undo them at any time from Advanced.' }
+        else { $(if ($restart) { 'Restart your PC to finish: startup and service changes apply from the next sign-in. ' } else { 'Most take effect right away; a few after you sign out or reopen the app. ' }) + 'You can undo them at any time from Advanced.' }
     Write-GuiLog ('Result: ' + ($parts -join ', ') + '.')
     Show-History
     Set-Step 'Done'
