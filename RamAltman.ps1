@@ -375,10 +375,10 @@ function Get-HardenChecks {
     $script:r = @()
     Chk 'Defender real-time protection' { $v = (Get-MpComputerStatus).RealTimeProtectionEnabled; @($v, $(if ($v) { 'on' } else { 'OFF' })) }
     Chk 'Defender PUA (unwanted app) blocking' { $v = (Get-MpPreference).PUAProtection; @(($v -eq 1), $(if ($v -eq 1) { 'on' } else { 'off: enable in Windows Security > Reputation-based protection' })) }
-    Chk 'Firewall on all profiles' { $off = @(Get-NetFirewallProfile | Where-Object { -not $_.Enabled } | ForEach-Object Name); @(($off.Count -eq 0), $(if ($off.Count) { 'OFF for: ' + ($off -join ', ') } else { 'on' })) }
-    Chk 'SMB1 disabled' { $v = (Get-SmbServerConfiguration).EnableSMB1Protocol; @((-not $v), $(if ($v) { 'ENABLED (legacy, insecure)' } else { 'off' })) }
-    Chk 'UAC enabled' { $v = Get-RegVal 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'EnableLUA'; @(($v -eq 1), $(if ($v -eq 1) { 'on' } else { 'OFF' })) }
-    Chk 'Remote Desktop closed' { $v = Get-RegVal 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections'; @(($v -eq 1), $(if ($v -eq 1) { 'off (good unless you use it)' } else { 'ENABLED: only keep if you need it' })) }
+    Chk 'Firewall' { $off = @(Get-NetFirewallProfile | Where-Object { -not $_.Enabled } | ForEach-Object Name); @(($off.Count -eq 0), $(if ($off.Count) { 'OFF for: ' + ($off -join ', ') } else { 'on' })) }
+    Chk 'Old file sharing (SMB1)' { $v = (Get-SmbServerConfiguration).EnableSMB1Protocol; @((-not $v), $(if ($v) { 'ON: old and insecure, turn it off in Windows Features' } else { 'off (good)' })) }
+    Chk 'User Account Control (UAC)' { $v = Get-RegVal 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' 'EnableLUA'; @(($v -eq 1), $(if ($v -eq 1) { 'on' } else { 'OFF' })) }
+    Chk 'Remote Desktop' { $v = Get-RegVal 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections'; @(($v -eq 1), $(if ($v -eq 1) { 'off (good unless you use it)' } else { 'ENABLED: only keep if you need it' })) }
     Chk 'BitLocker/device encryption on C:' { if (-not $script:IsAdmin) { throw 'needs admin' }; $v = (Get-BitLockerVolume -MountPoint $env:SystemDrive).ProtectionStatus; @(("$v" -eq 'On'), "$v") }
     Chk 'Secure Boot' { $v = Confirm-SecureBootUEFI; @($v, $(if ($v) { 'on' } else { 'OFF' })) }
     $script:r
