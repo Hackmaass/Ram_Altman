@@ -388,6 +388,11 @@ function Get-HardenChecks {
 # Xbox/Gaming apps are deliberately NOT listed: removing them can break Game Pass and some games.
 $script:Bloat = 'Microsoft.BingNews', 'Microsoft.BingWeather', 'Microsoft.GetHelp', 'Microsoft.Getstarted', 'Microsoft.MicrosoftSolitaireCollection', 'Microsoft.ZuneMusic', 'Microsoft.ZuneVideo',
     'Clipchamp.Clipchamp', 'Microsoft.MicrosoftOfficeHub', 'Microsoft.WindowsFeedbackHub', 'Microsoft.Todos', 'Microsoft.PowerAutomateDesktop', 'MicrosoftTeams', 'MSTeams', 'Microsoft.YourPhone', 'Microsoft.549981C3F5F10'
+# The names people see in Start, for the package names above.
+$script:BloatNames = @{ 'Microsoft.BingNews' = 'News'; 'Microsoft.BingWeather' = 'Weather'; 'Microsoft.GetHelp' = 'Get Help'; 'Microsoft.Getstarted' = 'Tips'
+    'Microsoft.MicrosoftSolitaireCollection' = 'Solitaire Collection'; 'Microsoft.ZuneMusic' = 'Media Player'; 'Microsoft.ZuneVideo' = 'Movies & TV'; 'Clipchamp.Clipchamp' = 'Clipchamp'
+    'Microsoft.MicrosoftOfficeHub' = 'Microsoft 365 (Office) app'; 'Microsoft.WindowsFeedbackHub' = 'Feedback Hub'; 'Microsoft.Todos' = 'Microsoft To Do'; 'Microsoft.PowerAutomateDesktop' = 'Power Automate'
+    'MicrosoftTeams' = 'Teams (personal)'; 'MSTeams' = 'Teams'; 'Microsoft.YourPhone' = 'Phone Link'; 'Microsoft.549981C3F5F10' = 'Cortana' }
 function Get-BloatApps { @(Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object { $script:Bloat -contains $_.Name } | Sort-Object Name) }
 
 function Read-Numbers($prompt, $count) {
@@ -1738,7 +1743,7 @@ function Show-ScanData($d) {
     $u.GridStartup.ItemsSource = @($d.Items | Sort-Object @{ e = { -not $_.Enabled } }, Name | ForEach-Object {
         [pscustomobject]@{ Name = $_.Display; State = $(if ($_.Enabled) { 'On at sign-in' } else { 'Off' }); MemMB = $_.MemMB; Mem = $(if ($_.MemMB) { "$($_.MemMB) MB" } else { '-' })
             Advice = $(if (-not $_.Enabled) { 'Already off.' } elseif ($_.Risk -eq 'Low') { 'Can wait: open it yourself when needed.' } elseif ($_.Risk) { 'Can wait, but it runs a background service you may rely on.' } else { 'Left alone: may be a driver, security or sync tool.' }) } })
-    $script:App.BloatRows = @($d.Bloat | ForEach-Object { [pscustomobject]@{ IsSelected = $false; Name = $_.Name; Friendly = ($_.Name -replace '^(Microsoft\.|MicrosoftCorporationII\.|Clipchamp\.)', '') } })
+    $script:App.BloatRows = @($d.Bloat | ForEach-Object { [pscustomobject]@{ IsSelected = $false; Name = $_.Name; Friendly = $(if ($script:BloatNames[$_.Name]) { $script:BloatNames[$_.Name] } else { $_.Name -replace '^(Microsoft\.|MicrosoftCorporationII\.|Clipchamp\.)', '' }) } })
     $u.GridBloat.ItemsSource = $script:App.BloatRows
     $u.TxtBloatEmpty.Visibility = if ($script:App.BloatRows.Count) { 'Collapsed' } else { 'Visible' }
     Update-BloatButton
