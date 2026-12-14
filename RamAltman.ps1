@@ -404,6 +404,21 @@ function Get-ScanData {
     $script:Fail = @()
     $m = Get-Safe 'memory counters' { Get-MemInfo }
     $groups = @(Get-Safe 'process list' { Get-Process | Group-Object Name | ForEach-Object { [pscustomobject]@{ App = $_.Name; Procs = $_.Count; MB = [math]::Round(($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB) } } | Sort-Object MB -Descending } | Where-Object { $_ })
+    # People know 'Brave Browser', not 'brave'. Only the top groups are looked up (reading a file description costs a few ms);
+    # processes this account cannot open keep their raw name. Name stays the raw process name for matching.
+    $sysNames = @{ svchost = 'Windows services (svchost)'; dwm = 'Desktop Window Manager'; explorer = 'Windows Explorer'; MsMpEng = 'Microsoft Defender'; Memory = 'Memory Compression (Windows)'; 'Memory Compression' = 'Memory Compression (Windows)'; System = 'Windows kernel (System)'; csrss = 'Windows client runtime (csrss)' }
+    $i = 0
+    foreach ($g in $groups) {
+        $g | Add-Member -NotePropertyName Name -NotePropertyValue $g.App
+        if ($i++ -ge 15) { continue }
+        if ($sysNames.ContainsKey($g.Name)) { $g.App = $sysNames[$g.Name]; continue }
+        try {
+            $pr = Get-Process -Name $g.Name -ErrorAction Stop | Where-Object { $_.Path } | Select-Object -First 1
+            # Windows' own programs all report the product "Microsoft Windows Operating System": use their file description then.
+            $desc = @("$($pr.Product)", "$($pr.Description)") | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_.Length -le 40 -and $_ -notmatch '(?i)^microsoft.? windows.? operating system$' } | Select-Object -First 1
+            if ($pr -and $desc) { $g.App = $desc }
+        } catch { }
+    }
     $items = @(Get-Safe 'startup items' { Get-StartupItems } | Where-Object { $_ })
     $cat = @(Get-Safe 'tweak catalog' { Get-Catalog } | Where-Object { $_ })
     $pend = @(Get-Safe 'tweak state' { foreach ($t in $cat) { try { if (Test-Pending $t) { $t } } catch { $script:Fail += "tweak $($t.Id) ($($_.Exception.Message))" } } } | Where-Object { $_ })
@@ -421,7 +436,7 @@ function Get-ScanData {
     $lockedStartup = @($pend | Where-Object { $_.Id -like 'startup:*' -and (Get-Block $_) }).Count
     $startMB = 0
     foreach ($p in $pendStartup) { $i = $items | Where-Object { ('startup:' + $_.Name) -eq $p.Id } | Select-Object -First 1; if ($i) { $startMB += $i.MemMB } }
-    $browsers = @($groups | Where-Object { $_.App -match '^(brave|chrome|msedge|firefox|opera|vivaldi)$' -and $_.MB -gt 1500 })
+    $browsers = @($groups | Where-Object { $_.Name -match '^(brave|chrome|msedge|firefox|opera|vivaldi)$' -and $_.MB -gt 1500 })
     $pendLow = @($pend | Where-Object { $_.Risk -eq 'Low' -and $_.Id -notlike 'startup:*' -and -not (Get-Block $_) })
 
     # Ranked actions: what helps most first. Title + Detail so both the console and the window can render them.
