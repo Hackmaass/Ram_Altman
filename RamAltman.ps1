@@ -87,7 +87,7 @@ $script:Loses = @{
     'ui:transparency' = 'Windows looks flatter (no translucent taskbar/Start).'
 }
 function Get-Loses($t) {
-    if ($t.Id -like 'startup:*') { return 'It will not start by itself: launch it when you need it (background sync/server/updater features wait until then).' }
+    if ($t.Id -like 'startup:*') { return 'It will not start by itself: launch it when you need it (anything it does in the background, such as syncing or updates, waits until you open it).' }
     $base = if ($script:Loses.ContainsKey($t.Id)) { $script:Loses[$t.Id] } else { 'Nothing else you will notice.' }
     # Policy keys make Windows Settings / Edge show "managed by your organization". Harmless, but it looks alarming, so say so.
     if ($t.Kind -eq 'Reg' -and $t.Path -like '*\Policies\*') { $base += " Settings or Edge may then say 'managed by your organization'; that goes away when you undo this." }
@@ -430,9 +430,9 @@ function Get-ScanData {
     if ($pressure -and $top) { $acts += Act 'warn' "Close or restart $($top.App)" ("It holds {0:N1} GB. One big app matters more than any tweak." -f ($top.MB / 1024)) }
     if ($pressure -and $m.Slots -and $m.SlotsUsed -and ($m.Slots -gt $m.SlotsUsed) -and ($m.TotalGB -le 16)) { $acts += Act 'warn' 'Adding RAM may help' "$($m.SlotsUsed) of $($m.Slots) memory slots are reported in use. Check your model's manual first: some laptops have soldered RAM." }
     foreach ($b in $browsers) { $acts += Act 'info' "Turn on Memory Saver in $($b.App)" ("It holds {0:N1} GB across {1} processes. RamAltman does not change browser settings." -f ($b.MB / 1024), $b.Procs) }
-    if ($pendStartup.Count) { $acts += Act 'info' "$(Format-Count $pendStartup.Count 'startup app') can wait" ("They hold about $startMB MB right now and slow down sign-in. You can still open them yourself." + $(if ($lockedStartup) { " $lockedStartup more need administrator rights." } else { '' })) }
+    if ($pendStartup.Count) { $acts += Act 'info' "$(Format-Count $pendStartup.Count 'startup app') can wait" ("They hold about $startMB MB right now and slow down sign-in. You can still open them yourself." + $(if ($lockedStartup) { " $lockedStartup more $(if ($lockedStartup -eq 1) { 'needs' } else { 'need' }) administrator rights." } else { '' })) }
     if ($pendLow.Count) { $acts += Act 'info' "$(Format-Count $pendLow.Count 'background feature') can be turned off" 'Telemetry, ads and background tasks. Small RAM effect, less background activity. All reversible.' }
-    if ($bl.Count -and -not ($script:Managed -or $script:UserMismatch)) { $acts += Act 'info' "$(Format-Count $bl.Count 'preinstalled app') you may not use" 'Remove them from Advanced options. Not covered by Undo; reinstall from the Microsoft Store.' }
+    if ($bl.Count -and -not ($script:Managed -or $script:UserMismatch)) { $acts += Act 'info' "$(Format-Count $bl.Count 'preinstalled app') you may not use" "Remove $(if ($bl.Count -eq 1) { 'it' } else { 'them' }) from Advanced options. Not covered by Undo; reinstall from the Microsoft Store." }
 
     $notes = @()
     if ($m -and $m.InstalledGB) {
@@ -1696,7 +1696,9 @@ function Show-ScanData($d) {
     foreach ($a in $d.Acts) { Add-Finding $a.Tone $a.Title $a.Detail }
     foreach ($n in ($d.Notes | Where-Object Tone -eq 'warn')) { Add-Finding 'warn' 'Worth a look' $n.Text }
     if ($d.Fail.Count) { Add-Finding 'unknown' 'Some checks could not run' (($d.Fail | Select-Object -First 3) -join '; ') }
-    if ($u.ListFindings.Children.Count -eq 0) { Add-Finding 'ok' 'Nothing needs doing' 'This PC is already lean. Come back when it feels slow.' }
+    $lockedPend = @($d.Pend | Where-Object { Get-Block $_ }).Count
+    if ($u.ListFindings.Children.Count -eq 0 -and $lockedPend) { Add-Finding 'info' "$(Format-Count $lockedPend 'change') possible, but not from here" $(if ($script:Managed) { 'This PC is managed by an organization, so RamAltman only reports.' } elseif ($script:UserMismatch) { 'The changes would land on another account. See the note above.' } else { 'They need administrator rights. Use Restart as administrator above.' }) }
+    elseif ($u.ListFindings.Children.Count -eq 0) { Add-Finding 'ok' 'Nothing needs doing' 'This PC is already lean. Come back when it feels slow.' }
     foreach ($n in ($d.Notes | Where-Object Tone -eq 'ok')) { Add-Finding 'ok' 'Memory hardware' $n.Text }
 
     # Review rows: pending changes; safe ones pre-ticked, Medium opt-in, blocked ones shown but locked.
@@ -1712,8 +1714,8 @@ function Show-ScanData($d) {
     $locked = $script:App.Rows.Count - $ready
     $u.TxtCheckNote.Text = if ($script:Managed -and $locked) { 'RamAltman changes nothing on a managed PC. This check is for information only.' }
         elseif ($script:UserMismatch -and $locked) { "Blocked here: $(Format-Count $locked 'change') would land on another account. See the note above." }
-        elseif ($locked -and -not $script:IsAdmin) { "$locked more need administrator rights. Use 'Restart as administrator' above." }
-        elseif ($locked) { "$locked more are not available on this PC (see Status in Review)." }
+        elseif ($locked -and -not $script:IsAdmin) { "$locked more $(if ($locked -eq 1) { 'needs' } else { 'need' }) administrator rights. Use 'Restart as administrator' above." }
+        elseif ($locked) { "$locked more $(if ($locked -eq 1) { 'is' } else { 'are' }) not available on this PC (see Status in Review)." }
         elseif (-not $ready) { 'Nothing needs changing. Check again whenever the PC feels slow.' } else { '' }
     Update-Selected
 
@@ -1811,17 +1813,21 @@ function Show-ApplyResults($sel, $out, $err) {
     $byId = @{}; foreach ($r in @($out)) { if ($r -and $r.Id) { $byId[$r.Id] = $r } }
     $rows = @(foreach ($r in $sel) {
         $res = $byId[$r.Id]
-        if ($res -and -not $res.Error) { $state = 'done'; $note = if ($logged -contains $r.Id) { 'Recorded in the undo log.' } else { 'Already set this way.' } }
+        $label = $null
+        if ($res -and -not $res.Error) { $state = 'done'; if ($logged -contains $r.Id) { $note = 'Recorded in the undo log.' } else { $label = 'Already set'; $note = 'Windows was already set this way; nothing to change.' } }
         elseif ($res -and "$($res.Error)" -like 'blocked:*') { $state = 'skipped'; $why = "$($res.Error)".Substring(8).Trim(); $note = 'Not attempted: ' + $why + '.' }
         elseif ($res) { $state = 'failed'; $note = "$($res.Error). Rolled back, nothing was left half-changed." }
         else { $state = 'failed'; $note = 'Not reached' + $(if ($err) { ": $err" } else { '.' }) }
-        [pscustomobject]@{ State = $state; Result = @{ done = 'Done'; skipped = 'Skipped'; failed = 'Not changed' }[$state]; Desc = $r.Desc; Note = $note }
+        [pscustomobject]@{ State = $state; Result = $(if ($label) { $label } else { @{ done = 'Done'; skipped = 'Skipped'; failed = 'Not changed' }[$state] }); Desc = $r.Desc; Note = $note; Id = $r.Id; Changed = ($state -eq 'done' -and -not $label) }
     })
-    $ok = @($rows | Where-Object State -eq 'done').Count; $skip = @($rows | Where-Object State -eq 'skipped').Count; $bad = @($rows | Where-Object State -eq 'failed').Count
+    $ok = @($rows | Where-Object Changed).Count; $same = @($rows | Where-Object { $_.State -eq 'done' -and -not $_.Changed }).Count; $skip = @($rows | Where-Object State -eq 'skipped').Count; $bad = @($rows | Where-Object State -eq 'failed').Count
     $u.GridResults.ItemsSource = $rows
-    $parts = @("$ok applied"); if ($skip) { $parts += "$skip skipped" }; if ($bad) { $parts += "$bad not changed" }
-    $u.TxtDoneTitle.Text = if ($skip -or $bad) { 'Done: ' + ($parts -join ', ') + '.' } else { 'Done: ' + (Format-Count $ok 'change') + ' applied.' }
+    $parts = @(); if ($ok) { $parts += "$ok applied" }; if ($same) { $parts += "$same already set" }; if ($skip) { $parts += "$skip skipped" }; if ($bad) { $parts += "$bad not changed" }
+    $u.TxtDoneTitle.Text = if ($same -or $skip -or $bad) { 'Done: ' + ($parts -join ', ') + '.' } else { 'Done: ' + (Format-Count $ok 'change') + ' applied.' }
     if ($bad) { $u.Taskbar.ProgressValue = 1; $u.Taskbar.ProgressState = 'Error' }
+    $restart = @($rows | Where-Object { $_.Changed -and $_.Id -match '^(startup|svc):' }).Count
+    $u.TxtDoneSub.Text = if (-not $ok) { 'Nothing was changed, so there is nothing to restart or undo.' }
+        else { $(if ($restart) { 'Restart your PC to finish: startup and service changes apply from the next sign-in. ' } else { 'These take effect now. ' }) + 'You can undo them at any time from Advanced.' }
     Write-GuiLog ('Result: ' + ($parts -join ', ') + '.')
     Show-History
     Set-Step 'Done'
